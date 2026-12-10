@@ -44,4 +44,14 @@ public class MainActivity extends BridgeActivity {
 }
 JAVA
 fi
+# app icon (all densities + adaptive icon layers) and splash screens
+RES="android/app/src/main/res"
+cp -r assets/android/res/. "$RES/"
+while IFS= read -r f; do
+  case "$f" in
+    *port*) cp assets/android/splash-port.png "$f" ;;
+    *) cp assets/android/splash-land.png "$f" ;;
+  esac
+done < <(find "$RES" -name splash.png)
+
 echo "Android project patched (landscape, full screen, screen stays on)"
