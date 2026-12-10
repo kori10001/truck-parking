@@ -235,6 +235,7 @@ function startGame(comboId, spec) {
     time: 0, pullups: 0, reversed: 0, forwardAfterReverse: 0, lastDir: 0,
     status: "driving", mirrors: settings.mirrors, toastTimer: 0,
     chunks: new Map(), knocked: 0, distance: 0, activeBay: null,
+    particles: [], shake: 0,
   };
   input.turns = settings.turns;
   input.setScheme(settings.scheme);
@@ -361,6 +362,10 @@ function finishLevel() {
 
 function failLevel(reason) {
   game.status = "failed";
+  game.shake = 0.5;
+  document.body.classList.remove("flash");
+  void document.body.offsetWidth;
+  document.body.classList.add("flash");
   sound.crash();
   buzz([120, 60, 120]);
   showResult(reason, 0, [`Time ${fmtTime(game.time)}`, `Pull-ups ${game.pullups}`], false);
@@ -368,7 +373,7 @@ function failLevel(reason) {
 
 function showResult(title, stars, lines, hasNext) {
   $("#resTitle").textContent = title;
-  $("#resStars").innerHTML = stars ? "&#9733;".repeat(stars) + "&#9734;".repeat(3 - stars) : "";
+  $("#resStars").innerHTML = stars ? "<span>&#9733;</span>".repeat(stars) + '<span class="off">&#9733;</span>'.repeat(3 - stars) : "";
   $("#resDetails").innerHTML = lines.map((l) => l.replace(/ /g, "&nbsp;")).join("<br>");
   $("#resNext").classList.toggle("hidden", !hasNext);
   $("#result").classList.remove("hidden");
@@ -443,6 +448,20 @@ function physics(dt) {
       }
     }
   }
+  // exhaust smoke, more with more throttle
+  const u0 = rig.units[0], s0 = rig.specs[0];
+  if (input.throttle > 0.15 && Math.random() < input.throttle * dt * 25) {
+    const d = { x: Math.cos(u0.th), y: Math.sin(u0.th) }, n = { x: -d.y, y: d.x };
+    const back = s0.wheelbase + s0.frontOverhang - s0.cabLength - 0.25;
+    g.particles.push({
+      x: u0.x + d.x * back - n.x * (s0.width / 2 - 0.35), y: u0.y + d.y * back - n.y * (s0.width / 2 - 0.35),
+      vx: (Math.random() - 0.5) * 0.6 - d.x * 0.4, vy: (Math.random() - 0.5) * 0.6 - d.y * 0.4,
+      r: 0.25, life: 2.2, max: 2.2,
+    });
+  }
+  for (const p of g.particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.r += dt * 0.7; p.life -= dt; }
+  if (g.particles.length && g.particles[0].life <= 0) g.particles = g.particles.filter((p) => p.life > 0);
+
   g.time += dt;
 
   // level complete: stopped, parking brake on, whole rig inside the bay
@@ -623,6 +642,8 @@ function frame(now) {
       bayState: game.level && rigInside(game.level.bay) ? "inside" : "",
       activeBay: game.activeBay,
       prediction: null,
+      particles: game.particles,
+      lights: { braking: input.brake > 0.05, reversing: game.drive.selector === "R" },
     };
     if (!game.level) {
       const chunks = freeRoamChunks();
@@ -632,6 +653,12 @@ function frame(now) {
       scene.prediction = game.rig.predictRear(game.drive.selector === "R" ? -1 : 1, game.drive.selector === "R" ? 22 : 12);
     }
     const T = cameraTransform(cam, w, h).map((v) => v * dpr);
+    if (game.shake > 0) {
+      game.shake -= dtReal;
+      const a = game.shake * 14 * dpr;
+      T[4] += (Math.random() - 0.5) * a;
+      T[5] += (Math.random() - 0.5) * a;
+    }
     drawScene(ctx, T, canvas.width, canvas.height, scene);
     if (game.mirrors) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
