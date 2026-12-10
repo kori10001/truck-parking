@@ -173,7 +173,7 @@ function buildLevelList() {
   levelSpecs(currentCombo).forEach((spec, i) => {
     const got = (progress[currentCombo] || {})[spec.id] || 0;
     const best = bestTimes[currentCombo + ":" + spec.id];
-    add("", `LEVEL ${i + 1}`, spec.name,
+    add(spec.night ? "night" : "", `LEVEL ${i + 1}${spec.night ? " · NIGHT" : ""}`, spec.name,
       "&#9733;".repeat(got) + "&#9734;".repeat(3 - got) + (best ? `<div class="lbest">best ${fmtTime(best)}</div>` : ""),
       () => startGame(currentCombo, spec));
   });

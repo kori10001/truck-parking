@@ -80,7 +80,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .hud-name { font-weight: 700; }
 .hud-stats { font-size: 13px; color: #dfe3e8; font-family: var(--mono); }
 .toast {
-  position: absolute; top: 56px; left: 50%; transform: translateX(-50%); background: rgba(20, 22, 26, .9);
+  position: absolute; top: 106px; left: 50%; transform: translateX(-50%); background: rgba(20, 22, 26, .9);
   border: 1px solid var(--accent); color: var(--text); padding: 8px 14px; border-radius: 10px; font-weight: 600;
   max-width: 60vw; text-align: center;
 }
@@ -167,3 +167,4 @@ body.flash::after { content: ""; position: fixed; inset: 0; background: rgba(229
 .ghost-btn { background: rgba(60, 140, 200, .85); color: #fff; }
 .lcard .lbest { font-size: 11px; color: var(--dim); font-family: var(--mono); }
 .lcard.daily { background: #3a3424; border-color: #7a6a3a; }
+.lcard.night { background: #1f2538; border-color: #3a4670; }

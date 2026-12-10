@@ -114,7 +114,16 @@ function levelDecor(level) {
     else { x = b.maxX + out; y = b.minY + t * (b.maxY - b.minY); }
     trees.push({ x, y, r: 1.6 + rnd() * 2.4, shade: rnd() });
   }
-  d = { trees };
+  // yard lamps along the edges of the yard (used at night)
+  const lamps = [];
+  const inset = 1.5;
+  for (let x = b.minX + 8; x < b.maxX - 4; x += 28) {
+    lamps.push({ x, y: b.maxY - inset }, { x, y: b.minY + inset });
+  }
+  for (let y = b.minY + 14; y < b.maxY - 4; y += 28) {
+    lamps.push({ x: b.minX + inset, y }, { x: b.maxX - inset, y });
+  }
+  d = { trees, lamps };
   decorCache.set(level, d);
   return d;
 }
@@ -442,6 +451,7 @@ export function drawScene(ctx, T, w, h, scene) {
   if (scene.ghost) drawGhost(ctx, scene.ghost);
   drawRig(ctx, scene.rig, scene.lights || {});
   if (scene.particles) drawParticles(ctx, scene.particles);
+  if (scene.level?.night) drawNight(ctx, T, scene);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
 
@@ -452,7 +462,8 @@ export function drawMirror(ctx, rig, side, rect, scene, dpr, rigLength) {
   ctx.clip();
   const scale = (rect.h - 12) / (rigLength + 10);
   const T = mirrorTransform(rig, side, rect, scale).map((v) => v * dpr);
-  drawScene(ctx, T, ctx.canvas.width, ctx.canvas.height, { ...scene, prediction: null });
+  const nightRect = { x: rect.x * dpr, y: rect.y * dpr, w: rect.w * dpr, h: rect.h * dpr };
+  drawScene(ctx, T, ctx.canvas.width, ctx.canvas.height, { ...scene, prediction: null, nightRect });
   ctx.restore();
   ctx.save();
   ctx.strokeStyle = "#111";
@@ -478,6 +489,85 @@ function invert([a, b, c, d, e, f]) {
 }
 function apply([a, b, c, d, e, f], x, y) {
   return { x: a * x + c * y + e, y: b * x + d * y + f };
+}
+
+// ---------- night ----------
+// Darkness on an offscreen layer; lights are "cut out" of it, then it's laid over the scene.
+// For mirrors only a small layer the size of the mirror is used (rect, in device pixels).
+const nightLayers = new Map();
+function drawNight(ctx, T, scene) {
+  const R = scene.nightRect || { x: 0, y: 0, w: ctx.canvas.width, h: ctx.canvas.height };
+  const Q = 0.5; // the darkness is soft anyway: render it at half resolution
+  const W = Math.max(1, Math.ceil(R.w * Q)), H = Math.max(1, Math.ceil(R.h * Q));
+  const key = scene.nightRect ? "mirror" + Math.round(R.x) : "main";
+  let nightLayer = nightLayers.get(key);
+  if (!nightLayer) { nightLayer = document.createElement("canvas"); nightLayers.set(key, nightLayer); }
+  if (nightLayer.width !== W || nightLayer.height !== H) { nightLayer.width = W; nightLayer.height = H; }
+  const n = nightLayer.getContext("2d");
+  n.setTransform(1, 0, 0, 1, 0, 0);
+  n.globalCompositeOperation = "source-over";
+  n.clearRect(0, 0, W, H);
+  n.fillStyle = "rgba(4, 8, 22, 0.86)";
+  n.fillRect(0, 0, W, H);
+  n.setTransform(T[0] * Q, T[1] * Q, T[2] * Q, T[3] * Q, (T[4] - R.x) * Q, (T[5] - R.y) * Q);
+  n.globalCompositeOperation = "destination-out";
+  const glow = (x, y, r, a) => {
+    const g = n.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, `rgba(0,0,0,${a})`);
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    n.fillStyle = g;
+    n.beginPath(); n.arc(x, y, r, 0, Math.PI * 2); n.fill();
+  };
+  // yard lamps
+  for (const l of levelDecor(scene.level).lamps) glow(l.x, l.y, 14, 0.8);
+  const rig = scene.rig;
+  // headlights: two beams ahead of the cab
+  const u = rig.units[0], s0 = rig.specs[0];
+  const d = { x: Math.cos(u.th), y: Math.sin(u.th) }, nn = { x: -d.y, y: d.x };
+  const fx = u.x + d.x * (s0.wheelbase + s0.frontOverhang), fy = u.y + d.y * (s0.wheelbase + s0.frontOverhang);
+  for (const side of [-1, 1]) {
+    const ox = fx + nn.x * side * 0.9, oy = fy + nn.y * side * 0.9;
+    const g = n.createRadialGradient(ox, oy, 0, ox, oy, 26);
+    g.addColorStop(0, "rgba(0,0,0,0.95)");
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    n.fillStyle = g;
+    n.beginPath();
+    n.moveTo(ox, oy);
+    n.lineTo(ox + d.x * 26 + nn.x * (side * 3 + 7), oy + d.y * 26 + nn.y * (side * 3 + 7));
+    n.lineTo(ox + d.x * 26 + nn.x * (side * 3 - 7), oy + d.y * 26 + nn.y * (side * 3 - 7));
+    n.closePath();
+    n.fill();
+  }
+  glow(fx, fy, 4, 0.6);
+  // the rig itself stays faintly visible (marker lights)
+  for (const b of rig.bodies()) glow(b.cx, b.cy, b.hl + 1.5, 0.35);
+  // reverse lights: a wide pool behind the last trailer
+  const bodies = rig.bodies(), last = bodies[bodies.length - 1];
+  const rx = last.cx - Math.cos(last.th) * last.hl, ry = last.cy - Math.sin(last.th) * last.hl;
+  if (scene.lights?.reversing) glow(rx - Math.cos(last.th) * 3, ry - Math.sin(last.th) * 3, 9, 0.85);
+  // dock light over the target bay door
+  const bay = scene.level.bay;
+  glow(bay.cx - Math.cos(bay.th) * bay.hl, bay.cy - Math.sin(bay.th) * bay.hl, 7, 0.75);
+  n.globalCompositeOperation = "source-over";
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(nightLayer, R.x, R.y, R.w, R.h);
+  // coloured glows on top (additive)
+  ctx.setTransform(...T);
+  ctx.globalCompositeOperation = "lighter";
+  const tint = (x, y, r, col) => {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, col);
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  };
+  for (const l of levelDecor(scene.level).lamps) tint(l.x, l.y, 5, "rgba(255, 190, 110, 0.35)");
+  const nb = { x: -Math.sin(last.th), y: Math.cos(last.th) };
+  for (const side of [-1, 1]) {
+    tint(rx + nb.x * side * (last.hw - 0.3), ry + nb.y * side * (last.hw - 0.3), scene.lights?.braking ? 2.2 : 1.2, "rgba(255, 40, 30, 0.6)");
+  }
+  tint(fx, fy, 2.5, "rgba(255, 250, 220, 0.5)");
+  ctx.globalCompositeOperation = "source-over";
 }
 
 function drawParticles(ctx, list) {
