@@ -6,6 +6,11 @@ if ! grep -q 'screenOrientation' "$MANIFEST"; then
   # first <activity is MainActivity
   sed -i '0,/<activity/s//<activity android:screenOrientation="sensorLandscape"/' "$MANIFEST"
 fi
+# vibration needs a permission in an Android app (the browser version doesn't)
+if ! grep -q 'android.permission.VIBRATE' "$MANIFEST"; then
+  sed -i 's|<application|<uses-permission android:name="android.permission.VIBRATE" />\n    <application|' "$MANIFEST"
+fi
+
 ACT=$(find android/app/src/main/java -name MainActivity.java | head -1)
 if [[ -n "$ACT" ]] && ! grep -q hideSystemBars "$ACT"; then
   PKG_LINE=$(grep '^package' "$ACT")
