@@ -113,3 +113,34 @@ test("every level: start is clear and the rig fits in the bay", () => {
     }
   }
 });
+
+test("every hand-made level is solvable (reverse of a forward exit path exists)", async () => {
+  const { solveLevel } = await import("../www/js/solver.js");
+  for (const c of COMBOS) {
+    for (const spec of levelSpecs(c.id)) {
+      const r = solveLevel(buildLevel(spec, c.id), c);
+      assert.ok(r.ok, `${c.id} ${spec.id} "${spec.name}" not solvable: ${r.reason}`);
+    }
+  }
+});
+
+test("random levels are solvable", async () => {
+  const { solveLevel } = await import("../www/js/solver.js");
+  for (const c of COMBOS) {
+    for (let s = 100; s < 110; s++) {
+      const r = solveLevel(buildLevel(randomSpec(c.id, s), c.id), c);
+      assert.ok(r.ok, `${c.id} random ${s}: ${r.reason}`);
+    }
+  }
+});
+
+test("the reverse path ends parked inside the bay", async () => {
+  const { solveLevel, reversePath } = await import("../www/js/solver.js");
+  const c = comboById("semi");
+  const L = buildLevel(levelSpecs("semi")[3], "semi");
+  const sol = solveLevel(L, c);
+  const path = reversePath(L, c, sol);
+  const r = new Rig(c);
+  r.units = path.poses.at(-1).map((u) => ({ ...u }));
+  assert.ok(r.bodies().every((b) => corners(b).every((q) => pointInBox(q, L.bay, 0.05))));
+});

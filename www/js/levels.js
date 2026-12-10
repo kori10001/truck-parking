@@ -148,6 +148,7 @@ const PACKS = {
     { id: "r4", name: "Alley dock", template: "bay", angle: 90, roadWidth: 13, bayWidth: 3.6 },
     { id: "r5", name: "Blind side", template: "bay", angle: 90, side: "blind", roadWidth: 13, bayWidth: 3.5 },
     { id: "r6", name: "Tight yard", template: "bay", angle: 90, roadWidth: 10, bayWidth: 3.25, margin: 1.2 },
+    { id: "r7", name: "Back alley", template: "bay", angle: 90, side: "blind", roadWidth: 9.2, bayWidth: 3.15, margin: 1.0 },
   ],
   semi: [
     { id: "s1", name: "Straight back", template: "back", gap: 8, bayWidth: 3.9 },
@@ -156,20 +157,26 @@ const PACKS = {
     { id: "s4", name: "Alley dock", template: "bay", angle: 90, roadWidth: 21, bayWidth: 3.6 },
     { id: "s5", name: "Blind side", template: "bay", angle: 90, side: "blind", roadWidth: 21, bayWidth: 3.6 },
     { id: "s6", name: "Tight yard", template: "bay", angle: 90, roadWidth: 17, bayWidth: 3.35, margin: 1.4 },
+    { id: "s7", name: "Long way back", template: "back", gap: 45, angle: 8, bayWidth: 3.4, margin: 1.2 },
+    { id: "s8", name: "Night shift", template: "bay", angle: 90, side: "blind", roadWidth: 13.5, bayWidth: 3.2, margin: 1.0 },
   ],
   "double-big-small": [
     { id: "d1", name: "Straight back", template: "back", gap: 10, bayWidth: 4.0 },
     { id: "d2", name: "Next lane over", template: "back", gap: 14, offset: 4.5, bayWidth: 3.9 },
     { id: "d3", name: "Shallow angle", template: "bay", angle: 30, roadWidth: 20, bayWidth: 3.9 },
     { id: "d4", name: "Angled bay", template: "bay", angle: 45, roadWidth: 23, bayWidth: 3.8 },
-    { id: "d5", name: "Alley dock (expert)", template: "bay", angle: 90, roadWidth: 28, bayWidth: 3.8 },
+    { id: "d5", name: "Alley dock", template: "bay", angle: 90, roadWidth: 28, bayWidth: 3.8 },
+    { id: "d6", name: "Long way back", template: "back", gap: 50, angle: 6, bayWidth: 3.6, margin: 1.5 },
+    { id: "d7", name: "Tight dock (expert)", template: "bay", angle: 90, side: "blind", roadWidth: 15, bayWidth: 3.4, margin: 1.2 },
   ],
   "double-small-big": [
     { id: "e1", name: "Straight back", template: "back", gap: 10, bayWidth: 4.0 },
     { id: "e2", name: "Next lane over", template: "back", gap: 14, offset: 4.5, bayWidth: 3.9 },
     { id: "e3", name: "Shallow angle", template: "bay", angle: 30, roadWidth: 21, bayWidth: 3.9 },
     { id: "e4", name: "Angled, blind side", template: "bay", angle: 45, side: "blind", roadWidth: 24, bayWidth: 3.8 },
-    { id: "e5", name: "Alley dock (expert)", template: "bay", angle: 90, roadWidth: 29, bayWidth: 3.8 },
+    { id: "e5", name: "Alley dock", template: "bay", angle: 90, roadWidth: 29, bayWidth: 3.8 },
+    { id: "e6", name: "Long way back", template: "back", gap: 50, angle: -6, bayWidth: 3.6, margin: 1.5 },
+    { id: "e7", name: "Tight dock (expert)", template: "bay", angle: 90, roadWidth: 16, bayWidth: 3.4, margin: 1.2 },
   ],
   hct: [
     { id: "h1", name: "Straight back", template: "back", gap: 12, bayWidth: 4.0 },
@@ -177,6 +184,8 @@ const PACKS = {
     { id: "h3", name: "Next lane over", template: "back", gap: 18, offset: 4.5, bayWidth: 3.9 },
     { id: "h4", name: "Shallow angle", template: "bay", angle: 30, roadWidth: 30, bayWidth: 3.9 },
     { id: "h5", name: "Nordic nightmare", template: "bay", angle: 60, roadWidth: 40, bayWidth: 3.9 },
+    { id: "h6", name: "Long way back", template: "back", gap: 60, angle: 5, bayWidth: 3.7, margin: 1.5 },
+    { id: "h7", name: "Arctic dock (insane)", template: "bay", angle: 90, roadWidth: 17, bayWidth: 3.6, margin: 1.5 },
   ],
 };
 
