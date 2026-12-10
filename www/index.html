@@ -105,14 +105,14 @@
     <div id="padHint" class="pad-hint">Controller: left stick steers, RT gas, LT brake, RB/LB gear, X parking brake, Y camera</div>
   </div>
 
-  <!-- dashboard (bottom centre) -->
+  <!-- dashboard (slim strip under the top bar) -->
   <div class="dash">
     <div class="dash-speed"><span id="spd">0</span><small>km/h</small></div>
     <div class="dash-gear"><span id="gear">N</span></div>
-    <div class="dash-rpm"><div id="rpmBar"></div></div>
-    <div class="dash-row"><span id="rpmTxt">600 rpm</span><span id="pLight" class="plight on">P</span></div>
-    <div id="artic" class="artic"></div>
+    <div class="dash-rpm"><div id="rpmBar"></div><span id="rpmTxt">600</span></div>
+    <span id="pLight" class="plight on">P</span>
   </div>
+  <div id="artic" class="artic"></div>
 
   <!-- gear selector + pedals (right) -->
   <div id="driveArea" class="drive-area">
@@ -128,6 +128,8 @@
     </div>
   </div>
 </section>
+
+<div id="rotate" class="rotate-overlay">Turn your phone sideways to drive</div>
 
 <section id="pause" class="overlay hidden">
   <div class="panel">

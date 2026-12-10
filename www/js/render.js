@@ -13,7 +13,7 @@ export function cameraTransform(cam, w, h) {
   const ca = Math.cos(alpha), sa = Math.sin(alpha);
   // X = s*(ca*dx - sa*dy) + w/2 ; Y = -s*(sa*dx + ca*dy) + h*cam.anchorY
   const A = s * ca, C = -s * sa, B = -s * sa, D = -s * ca;
-  const E = w / 2 - (A * cam.x + C * cam.y);
+  const E = w * (cam.anchorX ?? 0.5) - (A * cam.x + C * cam.y);
   const F = h * (cam.anchorY ?? 0.5) - (B * cam.x + D * cam.y);
   return [A, B, C, D, E, F];
 }

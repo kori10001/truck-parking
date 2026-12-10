@@ -22,7 +22,8 @@ export class Input {
     this.throttle = 0;
     this.brake = 0;
     this.keys = new Set();
-    this.held = { left: false, right: false, gas: false, brake: false };
+    this.held = { left: false, right: false };
+    this.pedal = { gas: 0, brake: 0 }; // analog touch pedals, 0..1
     this.padPrev = [];
     this.padSeen = false;
     this._bindTouch();
@@ -43,6 +44,7 @@ export class Input {
     this.steer = 0;
     this.throttle = this.brake = 0;
     for (const k in this.held) this.held[k] = false;
+    this.pedal.gas = this.pedal.brake = 0;
   }
 
   _hold(el, key) {
@@ -55,11 +57,44 @@ export class Input {
     el.addEventListener("contextmenu", (e) => e.preventDefault());
   }
 
+  // Analog pedal: the higher up you press, the harder. Slide your finger to modulate.
+  _pedal(el, key) {
+    const fill = document.createElement("div");
+    fill.className = "pedal-fill";
+    el.appendChild(fill);
+    let id = null;
+    const set = (e) => {
+      const r = el.getBoundingClientRect();
+      const frac = (r.bottom - e.clientY) / r.height; // 0 at the bottom edge, 1 at the top
+      this.pedal[key] = Math.max(0.12, Math.min(1, 0.12 + frac * 1.0));
+      fill.style.height = `${this.pedal[key] * 100}%`;
+    };
+    el.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      id = e.pointerId;
+      try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      el.classList.add("held");
+      set(e);
+    });
+    el.addEventListener("pointermove", (e) => { if (e.pointerId === id) set(e); });
+    const off = (e) => {
+      if (e.pointerId !== id) return;
+      id = null;
+      this.pedal[key] = 0;
+      fill.style.height = "0";
+      el.classList.remove("held");
+    };
+    el.addEventListener("pointerup", off);
+    el.addEventListener("pointercancel", off);
+    el.addEventListener("lostpointercapture", off);
+    el.addEventListener("contextmenu", (e) => e.preventDefault());
+  }
+
   _bindTouch() {
     this._hold($("#leftBtn"), "left");
     this._hold($("#rightBtn"), "right");
-    this._hold($("#gasPedal"), "gas");
-    this._hold($("#brakePedal"), "brake");
+    this._pedal($("#gasPedal"), "gas");
+    this._pedal($("#brakePedal"), "brake");
     $("#centerBtn").addEventListener("click", () => { this.wheelDeg = 0; });
 
     // draggable steering wheel
@@ -129,8 +164,9 @@ export class Input {
     const left = this.held.left || kLeft;
     const right = this.held.right || kRight;
 
-    let gas = this.held.gas || k.has("ArrowUp") || k.has("KeyW") ? 1 : 0;
-    let brk = this.held.brake || k.has("ArrowDown") || k.has("KeyS") ? 1 : 0;
+    const kGas = k.has("ArrowUp") || k.has("KeyW") ? 1 : 0;
+    const kBrk = k.has("ArrowDown") || k.has("KeyS") ? 1 : 0;
+    let gas = kGas, brk = kBrk;
 
     // ---- gamepad ----
     const pad = this._pad();
@@ -181,10 +217,13 @@ export class Input {
     this.wheelDeg = Math.max(-max, Math.min(max, this.wheelDeg));
     this.steer = this.wheelDeg / max;
 
-    // pedals ramp like a real foot (touch buttons are on/off)
+    // keyboard keys are on/off, so they ramp like a foot; touch pedals and triggers are analog
     const rampUp = (cur, target, up, down) => (target > cur ? Math.min(target, cur + up * dt) : Math.max(target, cur - down * dt));
-    this.throttle = pad && btnAnalog(pad, 7) ? gas : rampUp(this.throttle, gas, 1.2, 4);
-    this.brake = pad && btnAnalog(pad, 6) ? brk : rampUp(this.brake, brk, 3, 6);
+    const smooth = (cur, target) => cur + (target - cur) * Math.min(1, dt * 12);
+    if (this.pedal.gas > 0 || (pad && btnAnalog(pad, 7))) this.throttle = smooth(this.throttle, Math.max(this.pedal.gas, gas));
+    else this.throttle = rampUp(this.throttle, gas, 1.0, 5);
+    if (this.pedal.brake > 0 || (pad && btnAnalog(pad, 6))) this.brake = smooth(this.brake, Math.max(this.pedal.brake, brk));
+    else this.brake = rampUp(this.brake, brk, 3, 6);
   }
 }
 

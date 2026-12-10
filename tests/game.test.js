@@ -53,14 +53,34 @@ test("gearbox: 10 km/h max in reverse and no direction change while rolling", ()
   assert.equal(d.selector, "R");
 });
 
-test("gearbox: creeps at walking pace without pedals, parking brake holds", () => {
+test("gearbox: no creep - stays put without gas, parking brake holds", () => {
   const d = new Drivetrain({ mass: 40000, torque: 2500 });
   d.select("D", true);
   for (let i = 0; i < 500; i++) d.update(0.02, 1, 0);
   assert.equal(d.v, 0, "parking brake should hold");
   d.togglePark();
   for (let i = 0; i < 1000; i++) d.update(0.02, 0, 0);
-  assert.ok(d.kmh > 2 && d.kmh < 4, `${d.kmh}`);
+  assert.equal(d.v, 0, "should not move without gas");
+});
+
+test("releasing the gas brings the truck to a stop by itself", () => {
+  const d = new Drivetrain({ mass: 40000, torque: 2500 });
+  d.parkingBrake = false;
+  d.select("R", true);
+  for (let i = 0; i < 500; i++) d.update(0.02, 1, 0);
+  assert.ok(d.kmh > 8);
+  let t = 0;
+  while (d.v !== 0 && t < 20) { d.update(0.02, 0, 0); t += 0.02; }
+  assert.equal(d.v, 0);
+  assert.ok(t < 8, `took ${t.toFixed(1)} s`);
+});
+
+test("light gas gives slow, controllable reversing", () => {
+  const d = new Drivetrain({ mass: 40000, torque: 2500 });
+  d.parkingBrake = false;
+  d.select("R", true);
+  for (let i = 0; i < 150; i++) d.update(0.02, 0.15, 0); // 3 s of light pedal
+  assert.ok(d.kmh > 0.5 && d.kmh < 8, `${d.kmh}`);
 });
 
 test("gearbox shifts up under acceleration", () => {

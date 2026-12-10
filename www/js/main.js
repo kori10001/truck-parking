@@ -87,9 +87,10 @@ function show(id) {
   if (id === "vehicles") buildVehicleList();
   if (id === "levels") buildLevelList();
   if (id === "settings") syncSettingsUI();
-  screen = id;
+  currentScreen = id;
+  document.body.classList.toggle("in-game", id === "game");
 }
-let screen = "menu";
+let currentScreen = "menu";
 $$("[data-go]").forEach((b) => b.addEventListener("click", () => {
   if (b.dataset.go === "vehicles") goFullscreen();
   show(b.dataset.go);
@@ -103,6 +104,22 @@ function goFullscreen() {
     .then(() => window.screen.orientation?.lock?.("landscape").catch(() => {}))
     .catch(() => {});
 }
+
+// Back button (Android / browser): go up one level instead of closing the app
+function handleBack() {
+  if (currentScreen === "game" && game) {
+    if (!$("#result").classList.contains("hidden")) { game = null; show("levels"); }
+    else if (paused) { game = null; show("levels"); }
+    else setPaused(true);
+    return true;
+  }
+  const parent = { levels: "vehicles", vehicles: "menu", settings: "menu" }[currentScreen];
+  if (parent) { show(parent); return true; }
+  return false; // on the main menu: let the app close
+}
+function armBack() { try { history.pushState({ trap: Date.now() }, ""); } catch { /* ignore */ } }
+window.addEventListener("popstate", () => { if (handleBack()) armBack(); });
+armBack();
 
 let currentCombo = "semi";
 
@@ -299,9 +316,8 @@ function accuracy(box) {
 
 function onParked() {
   if (game.level) {
-    if (Math.abs(game.drive.v) > 0.05) return;
-    if (rigInside(game.level.bay)) finishLevel();
-    else toast("Not fully inside the bay");
+    // finishing happens in physics() once the truck is stopped with the brake on
+    if (!rigInside(game.level.bay)) toast("Not fully inside the bay");
   } else {
     const chunks = freeRoamChunks();
     for (const ch of chunks) {
@@ -428,19 +444,46 @@ function physics(dt) {
     }
   }
   g.time += dt;
+
+  // level complete: stopped, parking brake on, whole rig inside the bay
+  if (g.level && drv.parkingBrake && Math.abs(drv.v) < 0.05 && rigInside(g.level.bay)) finishLevel();
 }
 
 // ---------- camera ----------
+// The part of the screen not covered by the HUD: below the dashboard strip,
+// between the steering controls (left) and the pedals (right)
+function viewArea(w, h) {
+  const rectOf = (sel) => {
+    const els = [...document.querySelectorAll(sel)].filter((e) => e.offsetParent !== null);
+    return els.map((e) => e.getBoundingClientRect());
+  };
+  const dash = rectOf(".dash")[0];
+  const left = rectOf("#steerArea .wheel-wrap, #steerArea .arrow-btns, #steerArea .pad-hint");
+  const right = rectOf("#driveArea");
+  const top = dash ? dash.bottom + 18 : 50;
+  const bottom = h - 6;
+  let x0 = left.length ? Math.max(...left.map((r) => r.right)) + 6 : 0;
+  let x1 = right.length ? Math.min(...right.map((r) => r.left)) - 6 : w;
+  if (x1 - x0 < w * 0.35) { x0 = w * 0.2; x1 = w * 0.8; } // tiny screens: overlap the controls a bit
+  return { top, bottom, height: bottom - top, width: x1 - x0, centerX: (x0 + x1) / 2, centerY: (top + bottom) / 2 };
+}
+window.__viewArea = viewArea;
+
 function cameraTarget() {
   const w = innerWidth, h = innerHeight;
+  const area = viewArea(w, h);
   const bodies = game.rig.bodies();
   const pts = bodies.flatMap(corners);
   if (cam.mode === "top") {
+    if (game.level) {
+      const b = game.level.bay, u = game.rig.units[0];
+      if (Math.hypot(b.cx - u.x, b.cy - u.y) < game.rigLength + 45) pts.push(...corners(b));
+    }
     const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
     const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-    const span = 18;
-    const scale = Math.min(w / (maxX - minX + span * 2), h / (maxY - minY + span * 2));
-    return { x: (minX + maxX) / 2, y: (minY + maxY) / 2, scale: Math.max(3, Math.min(28, scale)) * cam.zoom, rot: Math.PI / 2, anchorY: 0.5 };
+    const span = 8;
+    const scale = Math.min(area.width / (maxX - minX + span * 2), area.height / (maxY - minY + span * 2));
+    return { x: (minX + maxX) / 2, y: (minY + maxY) / 2, scale: Math.max(2.5, Math.min(28, scale)) * cam.zoom, rot: Math.PI / 2, anchorX: area.centerX / w, anchorY: area.centerY / h };
   }
   // chase: truck points up the screen, whole rig in view
   const u = game.rig.units[0];
@@ -448,9 +491,9 @@ function cameraTarget() {
   const front = bodies[0];
   const fx = front.cx + Math.cos(front.th) * front.hl, fy = front.cy + Math.sin(front.th) * front.hl;
   const rx = last.cx - Math.cos(last.th) * last.hl, ry = last.cy - Math.sin(last.th) * last.hl;
-  const scale = Math.max(3, Math.min(28, h / (game.rigLength + 22))) * cam.zoom;
-  // look a bit more at the rear (that's where reversing happens) and keep it above the dashboard
-  return { x: fx * 0.45 + rx * 0.55, y: fy * 0.45 + ry * 0.55, scale, rot: u.th, anchorY: 0.42 };
+  const scale = Math.max(2.5, Math.min(28, area.height / (game.rigLength + 14))) * cam.zoom;
+  // look a bit more at the rear (that's where reversing happens)
+  return { x: fx * 0.45 + rx * 0.55, y: fy * 0.45 + ry * 0.55, scale, rot: u.th, anchorX: area.centerX / w, anchorY: area.centerY / h };
 }
 
 function snapCamera() {
@@ -464,7 +507,8 @@ function updateCamera(dt) {
   cam.y += (t.y - cam.y) * k;
   cam.scale += (t.scale - cam.scale) * k;
   cam.rot += wrapAngle(t.rot - cam.rot) * Math.min(1, dt * 3);
-  cam.anchorY = t.anchorY;
+  cam.anchorY += (t.anchorY - cam.anchorY) * k;
+  cam.anchorX = (cam.anchorX ?? 0.5) + (t.anchorX - (cam.anchorX ?? 0.5)) * k;
 }
 
 // pinch to zoom on the map
@@ -499,14 +543,14 @@ function updateHud() {
   const g = game, d = g.drive;
   $("#spd").textContent = d.kmh.toFixed(d.kmh < 10 ? 1 : 0);
   $("#gear").textContent = d.gearLabel;
-  $("#rpmTxt").textContent = `${Math.round(d.rpm)} rpm`;
+  $("#rpmTxt").textContent = `${Math.round(d.rpm)}`;
   $("#rpmBar").style.width = `${Math.min(100, (d.rpm / 2200) * 100)}%`;
   $("#rpmBar").style.background = d.rpm > 1900 ? "var(--red)" : "var(--green)";
   $("#pLight").classList.toggle("on", d.parkingBrake);
   $("#parkBtn").classList.toggle("on", d.parkingBrake);
   $$("[data-sel]").forEach((b) => b.classList.toggle("on", b.dataset.sel === d.selector));
   const art = g.rig.articulation().map((a) => `${(a * DEG).toFixed(0)}°`);
-  $("#artic").textContent = art.length ? "Articulation " + art.join(" / ") : "";
+  $("#artic").textContent = art.length ? "Articulation " + art.join(" · ") : "";
   $("#hudStats").textContent = g.level
     ? `${fmtTime(g.time)}  ·  pull-ups ${g.pullups}  ·  par ${fmtTime(g.level.par.time)} / ${g.level.par.pullups}`
     : `${(g.distance / 1000).toFixed(2)} km  ·  cones knocked ${g.knocked}`;
@@ -518,6 +562,29 @@ function updateHud() {
     : "Connect a controller (Bluetooth or USB) and press any button";
   if (d.messageTimer > 0 && d.message) { toast(d.message, 0.1); d.messageTimer = 0; game.toastTimer = 2.5; }
 }
+
+// Mirrors fill the space between the top bar and the controls on each side
+function mirrorRects(w, h) {
+  const top = 54;
+  const dash = document.querySelector(".dash")?.getBoundingClientRect();
+  const topOf = (sel) => {
+    const els = [...document.querySelectorAll(sel)].filter((e) => e.offsetParent !== null);
+    return els.length ? Math.min(...els.map((e) => e.getBoundingClientRect().top)) : h;
+  };
+  const leftBottom = topOf("#steerArea .wheel-wrap, #steerArea .arrow-btns, #steerArea .pad-hint") - 8;
+  const rightBottom = topOf("#driveArea") - 8;
+  const out = [];
+  for (const [side, bottom] of [["left", leftBottom], ["right", rightBottom]]) {
+    const mh = Math.min(190, bottom - top);
+    if (mh < 70) continue; // no room on this side
+    let mw = Math.min(mh * 0.62, w * 0.16);
+    if (dash) mw = Math.min(mw, (side === "left" ? dash.left : w - dash.right) - 18); // keep clear of the dash strip
+    out.push({ side, x: side === "left" ? 10 : w - mw - 10, y: top, w: mw, h: mh });
+  }
+  return out;
+}
+
+window.__mirrorRects = mirrorRects; // used by the layout tests
 
 // ---------- main loop ----------
 const canvas = $("#view");
@@ -568,9 +635,7 @@ function frame(now) {
     drawScene(ctx, T, canvas.width, canvas.height, scene);
     if (game.mirrors) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const mh = Math.min(190, h * 0.4), mw = mh * 0.62;
-      drawMirror(ctx, game.rig, "left", { x: 10, y: 54, w: mw, h: mh }, scene, dpr, game.rigLength);
-      drawMirror(ctx, game.rig, "right", { x: w - mw - 10, y: 54, w: mw, h: mh }, scene, dpr, game.rigLength);
+      for (const m of mirrorRects(w, h)) drawMirror(ctx, game.rig, m.side, m, scene, dpr, game.rigLength);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
   } else {
@@ -595,6 +660,7 @@ function drawMenuBackground(dt, w, h, dpr) {
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && game && game.status === "driving") setPaused(true);
+  if (sound.ctx) (document.hidden ? sound.ctx.suspend() : sound.ctx.resume()).catch?.(() => {});
 });
 
 show("menu");

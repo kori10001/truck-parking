@@ -10,7 +10,8 @@ const IDLE = 600, MAX_RPM = 2100;
 const SHIFT_TIME = 0.5;         // s without drive torque during a shift
 const SERVICE_BRAKE = 5.5;      // m/s^2 at full pedal
 const PARK_BRAKE = 3.0;         // m/s^2
-const CREEP_SPEED = 0.8;        // m/s (~3 km/h) with no pedals pressed
+const COAST_DRAG = 0.55;         // m/s^2 engine braking in gear with the pedal released
+const HOLD_SPEED = 0.15;        // m/s: below this with no gas, auto-hold keeps the truck still
 
 const rpmFrom = (speed, ratio) => (Math.abs(speed) / WHEEL_R) * ratio * FINAL * 60 / (2 * Math.PI);
 
@@ -90,12 +91,17 @@ export class Drivetrain {
       const maxDrive = (this.torque * ratio * FINAL * 0.92) / WHEEL_R;
       if (throttle > 0.02) {
         // rev limiter: no more torque above max rpm
-        const t = !slipping && wheelRpm >= MAX_RPM ? 0 : torqueCurve(this.rpm) * throttle;
-        force = dirSign * maxDrive * t;
-      } else if (brake < 0.05) {
-        // creep function: hold a walking pace, gentle on the clutch
-        const err = CREEP_SPEED - this.v * dirSign;
-        force = dirSign * Math.max(0, Math.min(maxDrive * 0.12, err * this.mass * 1.5));
+        const full = !slipping && wheelRpm >= MAX_RPM ? 0 : torqueCurve(this.rpm) * (throttle * throttle * 0.7 + throttle * 0.3);
+        if (slipping && throttle < 0.9) {
+          // manoeuvring: while the clutch slips, the pedal asks for a speed (like an AMT's
+          // manoeuvring mode), so a light, steady touch gives a steady crawl
+          const clutchSpeed = (880 / 60) * 2 * Math.PI * WHEEL_R / (ratio * FINAL); // just below clutch-closing speed
+          const want = (throttle / 0.9) * clutchSpeed;
+          const err = want - this.v * dirSign;
+          force = dirSign * Math.max(0, Math.min(maxDrive * full + 1, err * this.mass * 1.2 + 0.08 * this.mass * G * 0.1));
+        } else {
+          force = dirSign * maxDrive * full;
+        }
       }
       // automatic shifting (forward only)
       if (this.selector === "D" && !slipping) {
@@ -116,7 +122,8 @@ export class Drivetrain {
     const speed = Math.abs(this.v);
     const roll = 0.007 * this.mass * G;
     const aero = 0.5 * 1.2 * 9 * 0.6 * this.v * this.v;
-    let decel = (roll + aero) / this.mass + brake * SERVICE_BRAKE + (this.parkingBrake ? PARK_BRAKE : 0);
+    const coasting = dirSign !== 0 && throttle <= 0.02 ? COAST_DRAG : 0;
+    let decel = (roll + aero) / this.mass + coasting + brake * SERVICE_BRAKE + (this.parkingBrake ? PARK_BRAKE : 0);
     const a = force / this.mass;
     let v = this.v + a * dt;
     // brakes and friction only ever slow down, never reverse the motion
@@ -125,6 +132,8 @@ export class Drivetrain {
     if (Math.abs(v) <= dv && Math.abs(a * dt) <= dv) v = 0;
     else v -= s * dv;
     if (this.parkingBrake && Math.abs(v) < 0.05) v = 0;
+    // auto-hold: no gas and (nearly) stopped = stay put, no foot on the brake needed
+    if (throttle <= 0.02 && Math.abs(v) < HOLD_SPEED && Math.abs(this.v) < HOLD_SPEED) v = 0;
     if (this.parkingBrake && throttle > 0.5 && dirSign !== 0 && speed < 0.05) this.say("Release the parking brake");
     this.v = v;
     return v;
