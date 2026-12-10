@@ -1,0 +1,589 @@
+// Game flow: menus, the driving loop, scoring, free roam, camera, sound.
+import { Rig, COMBOS, comboById, wrapAngle } from "./vehicles.js";
+import { Drivetrain } from "./drivetrain.js";
+import { buildLevel, levelSpecs, randomSpec, freeRoamChunk, CHUNK } from "./levels.js";
+import { boxesOverlap, circleBoxOverlap, corners, pointInBox, toLocal } from "./geometry.js";
+import { cameraTransform, drawScene, drawMirror, drawRigPreview } from "./render.js";
+import { Input } from "./input.js";
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+const DEG = 180 / Math.PI;
+
+// ---------- persistence ----------
+const SETTINGS_KEY = "truck-parking-settings-v1";
+const PROGRESS_KEY = "truck-parking-progress-v1";
+const DEFAULT_SETTINGS = { scheme: "wheel", turns: 3, camera: "top", mirrors: true, assist: true, sound: true, haptics: true };
+const loadJSON = (k, d) => { try { return { ...d, ...JSON.parse(localStorage.getItem(k) || "{}") }; } catch { return { ...d }; } };
+const saveJSON = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } };
+let settings = loadJSON(SETTINGS_KEY, DEFAULT_SETTINGS);
+let progress = loadJSON(PROGRESS_KEY, {});
+const saveSettings = () => saveJSON(SETTINGS_KEY, settings);
+const saveProgress = () => saveJSON(PROGRESS_KEY, progress);
+
+// ---------- sound (Web Audio, generated, no files) ----------
+class Sound {
+  constructor() { this.ctx = null; }
+  start() {
+    if (this.ctx || !settings.sound) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const c = (this.ctx = new AC());
+    this.engine = c.createOscillator();
+    this.engine.type = "sawtooth";
+    const lp = c.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = 320;
+    this.engineGain = c.createGain();
+    this.engineGain.gain.value = 0;
+    this.engine.connect(lp).connect(this.engineGain).connect(c.destination);
+    this.engine.start();
+    this.beep = c.createOscillator();
+    this.beep.type = "square";
+    this.beep.frequency.value = 1150;
+    this.beepGain = c.createGain();
+    this.beepGain.gain.value = 0;
+    this.beep.connect(this.beepGain).connect(c.destination);
+    this.beep.start();
+  }
+  update(on, rpm, throttle, reverse) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const vol = on && settings.sound ? 0.05 + 0.07 * throttle : 0;
+    this.engineGain.gain.setTargetAtTime(vol, t, 0.05);
+    this.engine.frequency.setTargetAtTime((rpm / 60) * 3, t, 0.05);
+    const beepOn = on && settings.sound && reverse && Math.floor(performance.now() / 500) % 2 === 0;
+    this.beepGain.gain.setTargetAtTime(beepOn ? 0.035 : 0, t, 0.01);
+  }
+  noise(dur, vol, freq) {
+    if (!this.ctx || !settings.sound) return;
+    const c = this.ctx;
+    const buf = c.createBuffer(1, c.sampleRate * dur, c.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    const f = c.createBiquadFilter();
+    f.type = "bandpass";
+    f.frequency.value = freq;
+    const g = c.createGain();
+    g.gain.value = vol;
+    src.connect(f).connect(g).connect(c.destination);
+    src.start();
+  }
+  airBrake() { this.noise(0.6, 0.25, 3000); }
+  crash() { this.noise(0.4, 0.6, 180); }
+}
+const sound = new Sound();
+window.addEventListener("pointerdown", () => sound.start(), { once: false });
+
+// ---------- screens ----------
+const SCREENS = ["menu", "vehicles", "levels", "settings"];
+function show(id) {
+  for (const s of SCREENS) $("#" + s).classList.toggle("hidden", s !== id);
+  $("#hud").classList.toggle("hidden", id !== "game");
+  $("#pause").classList.add("hidden");
+  $("#result").classList.add("hidden");
+  if (id === "vehicles") buildVehicleList();
+  if (id === "levels") buildLevelList();
+  if (id === "settings") syncSettingsUI();
+  screen = id;
+}
+let screen = "menu";
+$$("[data-go]").forEach((b) => b.addEventListener("click", () => show(b.dataset.go)));
+
+let currentCombo = "semi";
+
+function starsFor(comboId) {
+  const p = progress[comboId] || {};
+  return Object.values(p).reduce((a, b) => a + b, 0);
+}
+
+function buildVehicleList() {
+  const list = $("#vehicleList");
+  list.innerHTML = "";
+  for (const c of COMBOS) {
+    const rig = new Rig(c);
+    const max = levelSpecs(c.id).length * 3;
+    const card = document.createElement("button");
+    card.className = "vcard";
+    card.innerHTML = `<canvas></canvas><div class="vname">${c.name}</div>
+      <div class="vmeta">${rig.length().toFixed(1)} m &middot; ${(c.mass / 1000).toFixed(0)} t &middot; ${c.engine.hp} hp</div>
+      <div class="vblurb">${c.blurb}</div><div class="vstars">&#9733; ${starsFor(c.id)} / ${max}</div>`;
+    card.addEventListener("click", () => { currentCombo = c.id; show("levels"); });
+    list.appendChild(card);
+    requestAnimationFrame(() => drawRigPreview(card.querySelector("canvas"), rig));
+  }
+}
+
+function buildLevelList() {
+  const c = comboById(currentCombo);
+  $("#levelsTitle").textContent = c.name;
+  const list = $("#levelList");
+  list.innerHTML = "";
+  const add = (cls, num, name, stars, fn) => {
+    const b = document.createElement("button");
+    b.className = "lcard " + cls;
+    b.innerHTML = `<div class="lnum">${num}</div><div class="lname">${name}</div><div class="lstars">${stars}</div>`;
+    b.addEventListener("click", fn);
+    list.appendChild(b);
+  };
+  add("free", "PRACTICE", "Free roam", "endless lot", () => startGame(currentCombo, null));
+  levelSpecs(currentCombo).forEach((spec, i) => {
+    const got = (progress[currentCombo] || {})[spec.id] || 0;
+    add("", `LEVEL ${i + 1}`, spec.name, "&#9733;".repeat(got) + "&#9734;".repeat(3 - got), () => startGame(currentCombo, spec));
+  });
+  add("random", "GENERATED", "Random level", "new every time", () => startGame(currentCombo, randomSpec(currentCombo, (Math.random() * 1e9) | 0)));
+}
+
+// ---------- settings UI ----------
+function syncSettingsUI() {
+  $$("#setScheme button").forEach((b) => b.classList.toggle("on", b.dataset.val === settings.scheme));
+  $$("#setCamera button").forEach((b) => b.classList.toggle("on", b.dataset.val === settings.camera));
+  $("#setTurns").value = settings.turns;
+  $("#turnsVal").textContent = `(${settings.turns})`;
+  $("#setMirrors").checked = settings.mirrors;
+  $("#setAssist").checked = settings.assist;
+  $("#setSound").checked = settings.sound;
+  $("#setHaptics").checked = settings.haptics;
+  const notes = {
+    controller: "Bluetooth or USB gamepad. Left stick steers, RT gas, LT brake, RB/LB gear selector, X parking brake, Y camera.",
+    wheel: "Drag the steering wheel. It stays where you leave it, like a real truck at low speed. Double tap to centre.",
+    arrows: "Hold left / right. Steering returns to the centre when you let go.",
+    arrowsWheel: "Left / right turn the steering wheel. It stays where you leave it.",
+  };
+  $("#schemeNote").textContent = notes[settings.scheme];
+}
+$$("#setScheme button").forEach((b) => b.addEventListener("click", () => { settings.scheme = b.dataset.val; saveSettings(); syncSettingsUI(); }));
+$$("#setCamera button").forEach((b) => b.addEventListener("click", () => { settings.camera = b.dataset.val; saveSettings(); syncSettingsUI(); }));
+$("#setTurns").addEventListener("input", (e) => { settings.turns = Number(e.target.value); saveSettings(); syncSettingsUI(); });
+for (const [id, key] of [["#setMirrors", "mirrors"], ["#setAssist", "assist"], ["#setSound", "sound"], ["#setHaptics", "haptics"]]) {
+  $(id).addEventListener("change", (e) => { settings[key] = e.target.checked; saveSettings(); });
+}
+$("#resetProgress").addEventListener("click", () => {
+  if (confirm("Reset all stars?")) { progress = {}; saveProgress(); }
+});
+
+// ---------- game state ----------
+let game = null;
+let paused = false;
+const cam = { x: 0, y: 0, scale: 10, rot: Math.PI / 2, anchorY: 0.5, mode: "top", zoom: 1 };
+
+const input = new Input({
+  selector: (x) => {
+    if (!game || paused || game.status !== "driving") return;
+    const order = ["R", "N", "D"];
+    const dt = game.drive;
+    let pos = x;
+    if (typeof x === "number") pos = order[Math.max(0, Math.min(2, order.indexOf(dt.selector) + x))];
+    dt.select(pos, input.brake > 0.2);
+  },
+  park: () => {
+    if (!game || paused || game.status !== "driving") return;
+    const was = game.drive.parkingBrake;
+    game.drive.togglePark();
+    if (!was && game.drive.parkingBrake) { sound.airBrake(); onParked(); }
+  },
+  camera: () => { if (game) { cam.mode = cam.mode === "top" ? "chase" : "top"; updateHudButtons(); } },
+  mirrors: () => { if (game) { game.mirrors = !game.mirrors; updateHudButtons(); } },
+  pause: () => { if (game && game.status === "driving") setPaused(!paused); },
+  confirm: () => {
+    if (!$("#result").classList.contains("hidden")) ($("#resNext").classList.contains("hidden") ? $("#resRetry") : $("#resNext")).click();
+    else if (paused) setPaused(false);
+  },
+});
+
+function startGame(comboId, spec) {
+  const combo = comboById(comboId);
+  const rig = new Rig(combo);
+  const level = spec ? buildLevel(spec, comboId) : null;
+  if (level) rig.placeStraight(level.start.x, level.start.y, level.start.th);
+  else rig.placeStraight(0, 0, Math.PI / 2);
+  game = {
+    combo, spec, level, rig,
+    rigLength: rig.length(),
+    drive: new Drivetrain({ mass: combo.mass, torque: combo.engine.torque }),
+    time: 0, pullups: 0, reversed: 0, forwardAfterReverse: 0, lastDir: 0,
+    status: "driving", mirrors: settings.mirrors, toastTimer: 0,
+    chunks: new Map(), knocked: 0, distance: 0, activeBay: null,
+  };
+  input.turns = settings.turns;
+  input.setScheme(settings.scheme);
+  input.reset();
+  cam.mode = settings.camera;
+  cam.zoom = 1;
+  snapCamera();
+  paused = false;
+  show("game");
+  $("#hudName").textContent = level ? `${combo.name} · ${level.name}` : `${combo.name} · Free roam`;
+  updateHudButtons();
+  toast(level ? "Release the parking brake (P), select R or D and drive" : "Free roam. Park in any painted bay and set the parking brake.", 4);
+}
+
+function setPaused(p) {
+  paused = p;
+  $("#pause").classList.toggle("hidden", !p);
+}
+$("#pauseBtn").addEventListener("click", () => setPaused(true));
+$("#resumeBtn").addEventListener("click", () => setPaused(false));
+$("#restartBtn").addEventListener("click", () => startGame(game.combo.id, game.spec));
+$("#quitBtn").addEventListener("click", () => { game = null; show("levels"); });
+$("#camBtn").addEventListener("click", () => input.actions.camera());
+$("#mirBtn").addEventListener("click", () => input.actions.mirrors());
+$("#resLevels").addEventListener("click", () => { game = null; show("levels"); });
+$("#resRetry").addEventListener("click", () => startGame(game.combo.id, game.spec));
+$("#resNext").addEventListener("click", () => {
+  const specs = levelSpecs(game.combo.id);
+  if (game.spec && String(game.spec.id).startsWith("random")) return startGame(game.combo.id, randomSpec(game.combo.id, (Math.random() * 1e9) | 0));
+  const i = specs.findIndex((s) => s.id === game.spec.id);
+  if (i >= 0 && i < specs.length - 1) startGame(game.combo.id, specs[i + 1]);
+});
+
+function updateHudButtons() {
+  $("#camBtn").textContent = cam.mode === "top" ? "TOP" : "CHASE";
+  $("#mirBtn").classList.toggle("on", !!game?.mirrors);
+}
+
+function toast(msg, secs = 2.5) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.remove("hidden");
+  if (game) game.toastTimer = secs;
+}
+
+function buzz(ms) {
+  if (settings.haptics) navigator.vibrate?.(ms);
+}
+
+// ---------- obstacles near the rig ----------
+function freeRoamChunks() {
+  const u = game.rig.units[0];
+  const ix0 = Math.floor(u.x / CHUNK), iy0 = Math.floor(u.y / CHUNK);
+  const list = [];
+  for (let ix = ix0 - 2; ix <= ix0 + 2; ix++) {
+    for (let iy = iy0 - 2; iy <= iy0 + 2; iy++) {
+      const key = ix + "," + iy;
+      if (!game.chunks.has(key)) game.chunks.set(key, freeRoamChunk(ix, iy));
+      list.push(game.chunks.get(key));
+    }
+  }
+  return list;
+}
+
+const OBSTACLE_NAMES = { trailer: "Hit a parked trailer", building: "Hit the building", fence: "Hit the fence" };
+
+function rigInside(box, margin = 0.02) {
+  return game.rig.bodies().every((b) => corners(b).every((p) => pointInBox(p, box, margin)));
+}
+
+// Accuracy of the parked rig relative to a bay
+function accuracy(box) {
+  const bodies = game.rig.bodies();
+  const last = bodies[bodies.length - 1];
+  const angle = Math.max(...game.rig.units.map((u) => Math.abs(wrapAngle(u.th - box.th)))) * DEG;
+  const off = Math.abs(toLocal({ x: last.cx, y: last.cy }, box).across);
+  return { angle, off };
+}
+
+function onParked() {
+  if (game.level) {
+    if (Math.abs(game.drive.v) > 0.05) return;
+    if (rigInside(game.level.bay)) finishLevel();
+    else toast("Not fully inside the bay");
+  } else {
+    const chunks = freeRoamChunks();
+    for (const ch of chunks) {
+      for (const b of ch.bays) {
+        if (rigInside(b, 0.05)) {
+          const a = accuracy(b);
+          game.activeBay = b;
+          toast(`Parked! Angle ${a.angle.toFixed(1)}°, offset ${(a.off * 100).toFixed(0)} cm`, 4);
+          return;
+        }
+      }
+    }
+  }
+}
+
+function finishLevel() {
+  const L = game.level;
+  const a = accuracy(L.bay);
+  let stars = 3;
+  const notes = [];
+  if (game.pullups > L.par.pullups) { stars--; notes.push(`pull-ups ${game.pullups} > ${L.par.pullups}`); }
+  if (game.time > L.par.time) { stars--; notes.push(`time over ${fmtTime(L.par.time)}`); }
+  if (a.angle > 3 || a.off > 0.35) { stars--; notes.push("not straight / centred"); }
+  stars = Math.max(1, stars);
+  game.status = "won";
+  if (!String(L.id).startsWith("random")) {
+    progress[game.combo.id] = progress[game.combo.id] || {};
+    progress[game.combo.id][L.id] = Math.max(stars, progress[game.combo.id][L.id] || 0);
+    saveProgress();
+  }
+  const specs = levelSpecs(game.combo.id);
+  const idx = specs.findIndex((s) => s.id === L.id);
+  const hasNext = String(L.id).startsWith("random") || (idx >= 0 && idx < specs.length - 1);
+  showResult("Parked!", stars, [
+    `Time      ${fmtTime(game.time)}  (par ${fmtTime(L.par.time)})`,
+    `Pull-ups  ${game.pullups}  (par ${L.par.pullups})`,
+    `Angle     ${a.angle.toFixed(1)}°   Offset ${(a.off * 100).toFixed(0)} cm`,
+    notes.length ? "−1 star: " + notes.join(", ") : "Perfect!",
+  ], hasNext);
+}
+
+function failLevel(reason) {
+  game.status = "failed";
+  sound.crash();
+  buzz([120, 60, 120]);
+  showResult(reason, 0, [`Time ${fmtTime(game.time)}`, `Pull-ups ${game.pullups}`], false);
+}
+
+function showResult(title, stars, lines, hasNext) {
+  $("#resTitle").textContent = title;
+  $("#resStars").innerHTML = stars ? "&#9733;".repeat(stars) + "&#9734;".repeat(3 - stars) : "";
+  $("#resDetails").innerHTML = lines.map((l) => l.replace(/ /g, "&nbsp;")).join("<br>");
+  $("#resNext").classList.toggle("hidden", !hasNext);
+  $("#result").classList.remove("hidden");
+}
+
+const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+// ---------- simulation ----------
+const STEER_RATE = 32 / DEG; // road-wheel angle change, rad/s (power steering)
+
+function physics(dt) {
+  const g = game, rig = g.rig, drv = g.drive;
+  // steering actuator follows the wheel with a rate limit
+  const target = input.steer * rig.maxSteer;
+  const ds = Math.max(-STEER_RATE * dt, Math.min(STEER_RATE * dt, target - rig.steer));
+  rig.steer += ds;
+
+  const v = drv.update(dt, input.throttle, input.brake);
+  const before = rig.units.map((u) => ({ ...u }));
+  rig.step(v, dt);
+  g.distance += Math.abs(v * dt);
+
+  // pull-up counting: a forward move of more than 0.5 m after having reversed
+  if (v < -0.05) { g.reversed += -v * dt; g.forwardAfterReverse = 0; g.lastDir = -1; }
+  else if (v > 0.05) {
+    if (g.lastDir === -1 && g.reversed > 0.5) g.forwardAfterReverse += v * dt;
+    if (g.forwardAfterReverse > 0.5) { g.pullups++; g.forwardAfterReverse = 0; g.reversed = 0; }
+    if (g.lastDir !== 1 && g.forwardAfterReverse === 0) g.lastDir = 1;
+  }
+
+  if (rig.jackknifed()) {
+    // only block moves that make it worse, so you can always straighten out again
+    const worst = (units) => {
+      const saved = rig.units;
+      rig.units = units;
+      const m = Math.max(...rig.articulation().map(Math.abs));
+      rig.units = saved;
+      return m;
+    };
+    if (worst(rig.units) > worst(before) + 1e-6) {
+      if (g.level) return failLevel("Jackknifed!");
+      rig.units = before; // free roam: the cab hits the trailer and stops
+      drv.v = 0;
+      toast("Jackknife! Steer the other way or pull forward to straighten out");
+      buzz(80);
+    }
+  }
+
+  const bodies = rig.bodies();
+  if (g.level) {
+    for (const o of g.level.obstacles) {
+      for (const b of bodies) {
+        const hit = o.type === "cone" ? circleBoxOverlap(o.x, o.y, o.r, b) : boxesOverlap(b, o);
+        if (hit) return failLevel(o.type === "cone" ? "Hit a cone" : OBSTACLE_NAMES[o.kind] || "Crashed");
+      }
+    }
+  } else {
+    for (const ch of freeRoamChunks()) {
+      for (const c of ch.cones) {
+        if (c.down) continue;
+        for (const b of bodies) {
+          if (circleBoxOverlap(c.x, c.y, c.r, b)) {
+            const dx = c.x - b.cx, dy = c.y - b.cy, l = Math.hypot(dx, dy) || 1;
+            c.x += (dx / l) * 0.8;
+            c.y += (dy / l) * 0.8;
+            c.down = Math.atan2(dy, dx);
+            g.knocked++;
+            buzz(40);
+            break;
+          }
+        }
+      }
+    }
+  }
+  g.time += dt;
+}
+
+// ---------- camera ----------
+function cameraTarget() {
+  const w = innerWidth, h = innerHeight;
+  const bodies = game.rig.bodies();
+  const pts = bodies.flatMap(corners);
+  if (cam.mode === "top") {
+    const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+    const span = 18;
+    const scale = Math.min(w / (maxX - minX + span * 2), h / (maxY - minY + span * 2));
+    return { x: (minX + maxX) / 2, y: (minY + maxY) / 2, scale: Math.max(3, Math.min(28, scale)) * cam.zoom, rot: Math.PI / 2, anchorY: 0.5 };
+  }
+  // chase: truck points up the screen, whole rig in view
+  const u = game.rig.units[0];
+  const last = bodies[bodies.length - 1];
+  const front = bodies[0];
+  const fx = front.cx + Math.cos(front.th) * front.hl, fy = front.cy + Math.sin(front.th) * front.hl;
+  const rx = last.cx - Math.cos(last.th) * last.hl, ry = last.cy - Math.sin(last.th) * last.hl;
+  const scale = Math.max(3, Math.min(28, h / (game.rigLength + 22))) * cam.zoom;
+  // look a bit more at the rear (that's where reversing happens) and keep it above the dashboard
+  return { x: fx * 0.45 + rx * 0.55, y: fy * 0.45 + ry * 0.55, scale, rot: u.th, anchorY: 0.42 };
+}
+
+function snapCamera() {
+  Object.assign(cam, cameraTarget());
+}
+
+function updateCamera(dt) {
+  const t = cameraTarget();
+  const k = Math.min(1, dt * 4);
+  cam.x += (t.x - cam.x) * k;
+  cam.y += (t.y - cam.y) * k;
+  cam.scale += (t.scale - cam.scale) * k;
+  cam.rot += wrapAngle(t.rot - cam.rot) * Math.min(1, dt * 3);
+  cam.anchorY = t.anchorY;
+}
+
+// pinch to zoom on the map
+{
+  const pts = new Map();
+  let startDist = 0, startZoom = 1;
+  const canvas = $("#view");
+  canvas.addEventListener("pointerdown", (e) => {
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      startDist = Math.hypot(a.x - b.x, a.y - b.y);
+      startZoom = cam.zoom;
+    }
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 2 && startDist > 0) {
+      const [a, b] = [...pts.values()];
+      cam.zoom = Math.max(0.4, Math.min(3, startZoom * Math.hypot(a.x - b.x, a.y - b.y) / startDist));
+    }
+  });
+  const up = (e) => { pts.delete(e.pointerId); if (pts.size < 2) startDist = 0; };
+  canvas.addEventListener("pointerup", up);
+  canvas.addEventListener("pointercancel", up);
+  canvas.addEventListener("wheel", (e) => { cam.zoom = Math.max(0.4, Math.min(3, cam.zoom * (e.deltaY > 0 ? 0.9 : 1.1))); });
+}
+
+// ---------- HUD ----------
+function updateHud() {
+  const g = game, d = g.drive;
+  $("#spd").textContent = d.kmh.toFixed(d.kmh < 10 ? 1 : 0);
+  $("#gear").textContent = d.gearLabel;
+  $("#rpmTxt").textContent = `${Math.round(d.rpm)} rpm`;
+  $("#rpmBar").style.width = `${Math.min(100, (d.rpm / 2200) * 100)}%`;
+  $("#rpmBar").style.background = d.rpm > 1900 ? "var(--red)" : "var(--green)";
+  $("#pLight").classList.toggle("on", d.parkingBrake);
+  $("#parkBtn").classList.toggle("on", d.parkingBrake);
+  $$("[data-sel]").forEach((b) => b.classList.toggle("on", b.dataset.sel === d.selector));
+  const art = g.rig.articulation().map((a) => `${(a * DEG).toFixed(0)}°`);
+  $("#artic").textContent = art.length ? "Articulation " + art.join(" / ") : "";
+  $("#hudStats").textContent = g.level
+    ? `${fmtTime(g.time)}  ·  pull-ups ${g.pullups}  ·  par ${fmtTime(g.level.par.time)} / ${g.level.par.pullups}`
+    : `${(g.distance / 1000).toFixed(2)} km  ·  cones knocked ${g.knocked}`;
+  const wheel = $("#wheel");
+  wheel.style.transform = `rotate(${-input.wheelDeg}deg)`;
+  $("#wheelDeg").textContent = `${Math.round(input.wheelDeg)}°`;
+  $("#padHint").textContent = input.padSeen || settings.scheme !== "controller"
+    ? "Controller: left stick steers · RT gas · LT brake · RB/LB gear · X parking brake · Y camera"
+    : "Connect a controller (Bluetooth or USB) and press any button";
+  if (d.messageTimer > 0 && d.message) { toast(d.message, 0.1); d.messageTimer = 0; game.toastTimer = 2.5; }
+}
+
+// ---------- main loop ----------
+const canvas = $("#view");
+const ctx = canvas.getContext("2d");
+let last = performance.now();
+
+function frame(now) {
+  const dtReal = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  const dpr = window.devicePixelRatio || 1;
+  const w = innerWidth, h = innerHeight;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+
+  if (game) {
+    input.update(dtReal);
+    if (!paused && game.status === "driving") {
+      const n = 4;
+      for (let i = 0; i < n && game.status === "driving"; i++) physics(dtReal / n);
+    } else if (game.status !== "driving") {
+      game.drive.v = 0;
+    }
+    updateCamera(dtReal);
+    if (game.toastTimer > 0) {
+      game.toastTimer -= dtReal;
+      if (game.toastTimer <= 0) $("#toast").classList.add("hidden");
+    }
+    updateHud();
+    sound.update(true, game.drive.rpm, input.throttle, game.drive.selector === "R");
+
+    const scene = {
+      rig: game.rig,
+      level: game.level,
+      bayState: game.level && rigInside(game.level.bay) ? "inside" : "",
+      activeBay: game.activeBay,
+      prediction: null,
+    };
+    if (!game.level) {
+      const chunks = freeRoamChunks();
+      scene.freeRoam = { chunks, cones: chunks.flatMap((c) => c.cones) };
+    }
+    if (settings.assist && game.drive.selector !== "N") {
+      scene.prediction = game.rig.predictRear(game.drive.selector === "R" ? -1 : 1, game.drive.selector === "R" ? 22 : 12);
+    }
+    const T = cameraTransform(cam, w, h).map((v) => v * dpr);
+    drawScene(ctx, T, canvas.width, canvas.height, scene);
+    if (game.mirrors) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const mh = Math.min(190, h * 0.4), mw = mh * 0.62;
+      drawMirror(ctx, game.rig, "left", { x: 10, y: 54, w: mw, h: mh }, scene, dpr, game.rigLength);
+      drawMirror(ctx, game.rig, "right", { x: w - mw - 10, y: 54, w: mw, h: mh }, scene, dpr, game.rigLength);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+    }
+  } else {
+    sound.update(false, 600, 0, false);
+    drawMenuBackground(dtReal, w, h, dpr);
+  }
+  requestAnimationFrame(frame);
+}
+
+// a truck slowly driving around behind the menus
+const menuRig = new Rig(comboById("semi"));
+menuRig.placeStraight(0, 0, 0);
+let menuT = 0;
+function drawMenuBackground(dt, w, h, dpr) {
+  menuT += dt;
+  menuRig.steer = Math.sin(menuT * 0.25) * 0.25;
+  menuRig.step(4, dt);
+  const u = menuRig.units[0];
+  const T = cameraTransform({ x: u.x, y: u.y, scale: 9, rot: Math.PI / 2, anchorY: 0.5 }, w, h).map((v) => v * dpr);
+  drawScene(ctx, T, canvas.width, canvas.height, { rig: menuRig, freeRoam: { chunks: [], cones: [] } });
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && game && game.status === "driving") setPaused(true);
+});
+
+show("menu");
+requestAnimationFrame(frame);

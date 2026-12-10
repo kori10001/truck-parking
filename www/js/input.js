@@ -1,0 +1,194 @@
+// All player input: 4 touch/controller schemes, plus keyboard for testing on a PC.
+//
+// Schemes:
+//   controller   - gamepad: left stick steers (analog), RT gas, LT brake,
+//                  RB/LB move the gear selector, X parking brake, Y camera, Start pause
+//   wheel        - drag the on-screen steering wheel; it stays where you leave it
+//   arrows       - hold left/right; steering returns to centre when you let go
+//   arrowsWheel  - left/right turn the on-screen wheel, which stays where it is
+//
+// Output each frame: steer (-1..1, + = left), throttle (0..1), brake (0..1),
+// plus one-shot actions via callbacks.
+
+const $ = (s) => document.querySelector(s);
+
+export class Input {
+  constructor(actions) {
+    this.actions = actions; // { selector(dir|pos), park(), camera(), mirrors(), pause(), confirm() }
+    this.scheme = "wheel";
+    this.turns = 3; // steering wheel turns lock to lock
+    this.wheelDeg = 0;
+    this.steer = 0;
+    this.throttle = 0;
+    this.brake = 0;
+    this.keys = new Set();
+    this.held = { left: false, right: false, gas: false, brake: false };
+    this.padPrev = [];
+    this.padSeen = false;
+    this._bindTouch();
+    this._bindKeys();
+  }
+
+  get maxWheelDeg() { return (this.turns / 2) * 360; }
+
+  setScheme(s) {
+    this.scheme = s;
+    const hud = $("#hud");
+    hud.classList.remove("scheme-controller", "scheme-wheel", "scheme-arrows", "scheme-arrowsWheel");
+    hud.classList.add("scheme-" + s);
+  }
+
+  reset() {
+    this.wheelDeg = 0;
+    this.steer = 0;
+    this.throttle = this.brake = 0;
+    for (const k in this.held) this.held[k] = false;
+  }
+
+  _hold(el, key) {
+    const on = (e) => { e.preventDefault(); this.held[key] = true; el.classList.add("held"); };
+    const off = () => { this.held[key] = false; el.classList.remove("held"); };
+    el.addEventListener("pointerdown", on);
+    el.addEventListener("pointerup", off);
+    el.addEventListener("pointercancel", off);
+    el.addEventListener("pointerleave", off);
+    el.addEventListener("contextmenu", (e) => e.preventDefault());
+  }
+
+  _bindTouch() {
+    this._hold($("#leftBtn"), "left");
+    this._hold($("#rightBtn"), "right");
+    this._hold($("#gasPedal"), "gas");
+    this._hold($("#brakePedal"), "brake");
+    $("#centerBtn").addEventListener("click", () => { this.wheelDeg = 0; });
+
+    // draggable steering wheel
+    const wrap = $("#wheelWrap");
+    let active = null, lastAng = 0, lastTap = 0;
+    const angleAt = (e) => {
+      const r = wrap.getBoundingClientRect();
+      return Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2)) * 180 / Math.PI;
+    };
+    wrap.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      active = e.pointerId;
+      lastAng = angleAt(e);
+      try { wrap.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      const now = performance.now();
+      if (now - lastTap < 300) this.wheelDeg = 0; // double tap: centre
+      lastTap = now;
+    });
+    wrap.addEventListener("pointermove", (e) => {
+      if (e.pointerId !== active) return;
+      const a = angleAt(e);
+      let d = a - lastAng;
+      if (d > 180) d -= 360;
+      if (d < -180) d += 360;
+      lastAng = a;
+      // screen clockwise = steer right = negative
+      this.wheelDeg = Math.max(-this.maxWheelDeg, Math.min(this.maxWheelDeg, this.wheelDeg - d));
+    });
+    const end = (e) => { if (e.pointerId === active) active = null; };
+    wrap.addEventListener("pointerup", end);
+    wrap.addEventListener("pointercancel", end);
+
+    document.querySelectorAll("[data-sel]").forEach((b) =>
+      b.addEventListener("click", () => this.actions.selector(b.dataset.sel))
+    );
+    $("#parkBtn").addEventListener("click", () => this.actions.park());
+  }
+
+  _bindKeys() {
+    window.addEventListener("keydown", (e) => {
+      if (this.keys.has(e.code)) return;
+      this.keys.add(e.code);
+      const a = this.actions;
+      if (e.code === "KeyE" || e.code === "PageUp") a.selector(+1);
+      if (e.code === "KeyQ" || e.code === "PageDown") a.selector(-1);
+      if (e.code === "Space") a.park();
+      if (e.code === "KeyC") a.camera();
+      if (e.code === "KeyM") a.mirrors();
+      if (e.code === "Escape" || e.code === "KeyP") a.pause();
+      if (e.code === "Enter") a.confirm();
+    });
+    window.addEventListener("keyup", (e) => this.keys.delete(e.code));
+    window.addEventListener("blur", () => this.keys.clear());
+  }
+
+  _pad() {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const p of pads) if (p && p.connected) return p;
+    return null;
+  }
+
+  // Called every frame with the real frame time
+  update(dt) {
+    const k = this.keys;
+    const kLeft = k.has("ArrowLeft") || k.has("KeyA");
+    const kRight = k.has("ArrowRight") || k.has("KeyD");
+    const left = this.held.left || kLeft;
+    const right = this.held.right || kRight;
+
+    let gas = this.held.gas || k.has("ArrowUp") || k.has("KeyW") ? 1 : 0;
+    let brk = this.held.brake || k.has("ArrowDown") || k.has("KeyS") ? 1 : 0;
+
+    // ---- gamepad ----
+    const pad = this._pad();
+    let padSteer = null;
+    if (pad) {
+      this.padSeen = true;
+      const btn = (i) => pad.buttons[i] || { pressed: false, value: 0 };
+      const x = pad.axes[0] || 0;
+      const dz = 0.08;
+      if (Math.abs(x) > dz) {
+        const m = (Math.abs(x) - dz) / (1 - dz);
+        padSteer = -Math.sign(x) * (0.4 * m + 0.6 * m * m * m); // fine control near centre
+      } else if (this.scheme === "controller") padSteer = 0;
+      gas = Math.max(gas, btn(7).value);
+      brk = Math.max(brk, btn(6).value);
+      const edge = (i) => btn(i).pressed && !this.padPrev[i];
+      if (edge(5)) this.actions.selector(+1);
+      if (edge(4)) this.actions.selector(-1);
+      if (edge(2)) this.actions.park();
+      if (edge(3)) this.actions.camera();
+      if (edge(8)) this.actions.mirrors();
+      if (edge(9)) this.actions.pause();
+      if (edge(0)) this.actions.confirm();
+      if (edge(12)) this.actions.selector("D");
+      if (edge(13)) this.actions.selector("R");
+      this.padPrev = pad.buttons.map((b) => b.pressed);
+    }
+
+    // ---- steering per scheme ----
+    const max = this.maxWheelDeg;
+    if (padSteer !== null && (this.scheme === "controller" || padSteer !== 0)) {
+      this.wheelDeg = padSteer * max;
+    } else if (this.scheme === "arrows") {
+      // like a keyboard in a car game: steer while held, self-centre when released
+      const rate = max * 1.1; // deg/s
+      if (left && !right) this.wheelDeg = Math.min(max, this.wheelDeg + rate * dt);
+      else if (right && !left) this.wheelDeg = Math.max(-max, this.wheelDeg - rate * dt);
+      else {
+        const back = max * 1.6 * dt;
+        this.wheelDeg = Math.abs(this.wheelDeg) <= back ? 0 : this.wheelDeg - Math.sign(this.wheelDeg) * back;
+      }
+    } else if (this.scheme === "arrowsWheel" || kLeft || kRight) {
+      // arrows turn the wheel, which stays where it is
+      const rate = 360; // deg/s, like turning a real wheel hand over hand
+      if (left && !right) this.wheelDeg = Math.min(max, this.wheelDeg + rate * dt);
+      if (right && !left) this.wheelDeg = Math.max(-max, this.wheelDeg - rate * dt);
+    }
+    this.wheelDeg = Math.max(-max, Math.min(max, this.wheelDeg));
+    this.steer = this.wheelDeg / max;
+
+    // pedals ramp like a real foot (touch buttons are on/off)
+    const rampUp = (cur, target, up, down) => (target > cur ? Math.min(target, cur + up * dt) : Math.max(target, cur - down * dt));
+    this.throttle = pad && btnAnalog(pad, 7) ? gas : rampUp(this.throttle, gas, 1.2, 4);
+    this.brake = pad && btnAnalog(pad, 6) ? brk : rampUp(this.brake, brk, 3, 6);
+  }
+}
+
+function btnAnalog(pad, i) {
+  const b = pad.buttons[i];
+  return b && b.value > 0.01;
+}
