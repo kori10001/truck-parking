@@ -5,6 +5,7 @@ import { buildLevel, levelSpecs, randomSpec, freeRoamChunk, CHUNK } from "./leve
 import { boxesOverlap, circleBoxOverlap, corners, pointInBox, toLocal } from "./geometry.js";
 import { cameraTransform, drawScene, drawMirror, drawRigPreview } from "./render.js";
 import { Input } from "./input.js";
+import { solveLevel, reversePath } from "./solver.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -123,6 +124,17 @@ armBack();
 
 let currentCombo = "semi";
 
+// Daily challenge: a random level seeded by today's date
+function dailySpec(comboId) {
+  const d = new Date();
+  const seed = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+  const spec = randomSpec(comboId, seed);
+  return { ...spec, id: "daily-" + seed, name: "Daily challenge" };
+}
+
+const BEST_KEY = "truck-parking-best-v1";
+let bestTimes = loadJSON(BEST_KEY, {});
+
 function starsFor(comboId) {
   const p = progress[comboId] || {};
   return Object.values(p).reduce((a, b) => a + b, 0);
@@ -160,8 +172,15 @@ function buildLevelList() {
   add("free", "PRACTICE", "Free roam", "endless lot", () => startGame(currentCombo, null));
   levelSpecs(currentCombo).forEach((spec, i) => {
     const got = (progress[currentCombo] || {})[spec.id] || 0;
-    add("", `LEVEL ${i + 1}`, spec.name, "&#9733;".repeat(got) + "&#9734;".repeat(3 - got), () => startGame(currentCombo, spec));
+    const best = bestTimes[currentCombo + ":" + spec.id];
+    add("", `LEVEL ${i + 1}`, spec.name,
+      "&#9733;".repeat(got) + "&#9734;".repeat(3 - got) + (best ? `<div class="lbest">best ${fmtTime(best)}</div>` : ""),
+      () => startGame(currentCombo, spec));
   });
+  const daily = dailySpec(currentCombo);
+  const dBest = bestTimes[currentCombo + ":" + daily.id];
+  add("daily", "DAILY CHALLENGE", new Date().toLocaleDateString(), dBest ? `best ${fmtTime(dBest)}` : "same level for everyone today",
+    () => startGame(currentCombo, daily));
   add("random", "GENERATED", "Random level", "new every time", () => startGame(currentCombo, randomSpec(currentCombo, (Math.random() * 1e9) | 0)));
 }
 
@@ -196,7 +215,7 @@ $("#resetProgress").addEventListener("click", () => {
 // ---------- game state ----------
 let game = null;
 let paused = false;
-const cam = { x: 0, y: 0, scale: 10, rot: Math.PI / 2, anchorY: 0.5, mode: "top", zoom: 1 };
+const cam = { x: 0, y: 0, scale: 10, rot: Math.PI / 2, anchorY: 0.5, mode: "top", zoom: 1, panX: 0, panY: 0, lastPan: 0 };
 
 const input = new Input({
   selector: (x) => {
@@ -228,6 +247,8 @@ function startGame(comboId, spec) {
   const level = spec ? buildLevel(spec, comboId) : null;
   if (level) rig.placeStraight(level.start.x, level.start.y, level.start.th);
   else rig.placeStraight(0, 0, Math.PI / 2);
+  $("#ghostOff").classList.add("hidden");
+  $("#demoBtn").classList.toggle("hidden", !level);
   game = {
     combo, spec, level, rig,
     rigLength: rig.length(),
@@ -248,6 +269,27 @@ function startGame(comboId, spec) {
   $("#hudName").textContent = level ? `${combo.name} · ${level.name}` : `${combo.name} · Free roam`;
   updateHudButtons();
   toast(level ? "Release the parking brake (P), select R or D and drive" : "Free roam. Park in any painted bay and set the parking brake.", 4);
+  game.tips = TIPS.filter((t) => !seenTips[t.id]);
+}
+
+// One-time tips, shown when they become relevant
+const TIPS_KEY = "truck-parking-tips-v1";
+let seenTips = loadJSON(TIPS_KEY, {});
+const TIPS = [
+  { id: "pedal", when: (g) => g.time > 6 && g.drive.selector !== "N", text: "Tip: the pedals are analog. Press low on GAS for a slow crawl, high for full power." },
+  { id: "mirror", when: (g) => g.drive.selector === "R" && g.time > 3, text: "Tip: when reversing, watch the trailer's rear in the mirrors. Steer the truck the opposite way to steer the trailer." },
+  { id: "park", when: (g) => g.level && rigInside(g.level.bay) && !g.drive.parkingBrake, text: "You're in! Stop and set the parking brake (P) to finish." },
+  { id: "pull", when: (g) => g.level && Math.max(...g.rig.articulation().map(Math.abs)) > 0.9, text: "Trailer angle is getting big. Pulling forward a bit to straighten out is fine (it's a pull-up)." },
+  { id: "look", when: (g) => g.time > 40, text: "Tip: drag the map with one finger to look around, pinch to zoom." },
+];
+function updateTips() {
+  if (!game.tips?.length || game.toastTimer > 0) return;
+  const t = game.tips.find((x) => x.when(game));
+  if (!t) return;
+  toast(t.text, 5);
+  seenTips[t.id] = true;
+  saveJSON(TIPS_KEY, seenTips);
+  game.tips = game.tips.filter((x) => x !== t);
 }
 
 function setPaused(p) {
@@ -257,6 +299,20 @@ function setPaused(p) {
 $("#pauseBtn").addEventListener("click", () => setPaused(true));
 $("#resumeBtn").addEventListener("click", () => setPaused(false));
 $("#restartBtn").addEventListener("click", () => startGame(game.combo.id, game.spec));
+$("#demoBtn").addEventListener("click", () => {
+  if (!game || !game.level) return;
+  if (!game.ghostPath) {
+    const sol = solveLevel(game.level, game.combo);
+    if (!sol.ok) { toast("Couldn't find a demo path"); return; }
+    game.ghostPath = reversePath(game.level, game.combo, sol);
+  }
+  game.ghost = { rig: new Rig(game.combo), t: 0 };
+  game.ghostUsed = true;
+  $("#ghostOff").classList.remove("hidden");
+  setPaused(false);
+  toast("The blue ghost shows one way to do it. It loops; tap GHOST ✕ to hide it.", 4);
+});
+$("#ghostOff").addEventListener("click", () => { if (game) game.ghost = null; $("#ghostOff").classList.add("hidden"); });
 $("#quitBtn").addEventListener("click", () => { game = null; show("levels"); });
 $("#camBtn").addEventListener("click", () => input.actions.camera());
 $("#mirBtn").addEventListener("click", () => input.actions.mirrors());
@@ -342,9 +398,13 @@ function finishLevel() {
   if (game.pullups > L.par.pullups) { stars--; notes.push(`pull-ups ${game.pullups} > ${L.par.pullups}`); }
   if (game.time > L.par.time) { stars--; notes.push(`time over ${fmtTime(L.par.time)}`); }
   if (a.angle > 3 || a.off > 0.35) { stars--; notes.push("not straight / centred"); }
+  if (game.ghostUsed && stars === 3) { stars--; notes.push("ghost demo used"); }
   stars = Math.max(1, stars);
   game.status = "won";
-  if (!String(L.id).startsWith("random")) {
+  const key = game.combo.id + ":" + L.id;
+  const newBest = !String(L.id).startsWith("random") && (!bestTimes[key] || game.time < bestTimes[key]);
+  if (newBest) { bestTimes[key] = game.time; saveJSON(BEST_KEY, bestTimes); }
+  if (!String(L.id).startsWith("random") && !String(L.id).startsWith("daily")) {
     progress[game.combo.id] = progress[game.combo.id] || {};
     progress[game.combo.id][L.id] = Math.max(stars, progress[game.combo.id][L.id] || 0);
     saveProgress();
@@ -353,7 +413,7 @@ function finishLevel() {
   const idx = specs.findIndex((s) => s.id === L.id);
   const hasNext = String(L.id).startsWith("random") || (idx >= 0 && idx < specs.length - 1);
   showResult("Parked!", stars, [
-    `Time      ${fmtTime(game.time)}  (par ${fmtTime(L.par.time)})`,
+    `Time      ${fmtTime(game.time)}  (par ${fmtTime(L.par.time)})${newBest ? "  NEW BEST" : ""}`,
     `Pull-ups  ${game.pullups}  (par ${L.par.pullups})`,
     `Angle     ${a.angle.toFixed(1)}°   Offset ${(a.off * 100).toFixed(0)} cm`,
     notes.length ? "−1 star: " + notes.join(", ") : "Perfect!",
@@ -516,11 +576,20 @@ function cameraTarget() {
 }
 
 function snapCamera() {
+  cam.panX = cam.panY = 0;
   Object.assign(cam, cameraTarget());
 }
 
 function updateCamera(dt) {
   const t = cameraTarget();
+  // looking around: the view springs back a couple of seconds after you let go
+  if (performance.now() - cam.lastPan > 2500) {
+    const back = Math.min(1, dt * 2);
+    cam.panX -= cam.panX * back;
+    cam.panY -= cam.panY * back;
+  }
+  t.x += cam.panX;
+  t.y += cam.panY;
   const k = Math.min(1, dt * 4);
   cam.x += (t.x - cam.x) * k;
   cam.y += (t.y - cam.y) * k;
@@ -545,7 +614,18 @@ function updateCamera(dt) {
   });
   canvas.addEventListener("pointermove", (e) => {
     if (!pts.has(e.pointerId)) return;
+    const prev = pts.get(e.pointerId);
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1 && game) {
+      // one finger: look around (screen drag -> world offset, respecting camera rotation)
+      const dx = (e.clientX - prev.x) / cam.scale, dy = (e.clientY - prev.y) / cam.scale;
+      // inverse of the camera rotation (see cameraTransform)
+      const a = Math.PI / 2 - cam.rot;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      cam.panX -= ca * dx + sa * -dy;
+      cam.panY -= -sa * dx + ca * -dy;
+      cam.lastPan = performance.now();
+    }
     if (pts.size === 2 && startDist > 0) {
       const [a, b] = [...pts.values()];
       cam.zoom = Math.max(0.4, Math.min(3, startZoom * Math.hypot(a.x - b.x, a.y - b.y) / startDist));
@@ -604,6 +684,7 @@ function mirrorRects(w, h) {
 }
 
 window.__mirrorRects = mirrorRects; // used by the layout tests
+window.__test = { get game() { return game; }, input, Rig }; // used by the browser tests
 
 // ---------- main loop ----------
 const canvas = $("#view");
@@ -628,12 +709,20 @@ function frame(now) {
     } else if (game.status !== "driving") {
       game.drive.v = 0;
     }
+    // ghost demo: replays the solver's parking path at 3 m/s, holds 2 s at the end, loops
+    if (game.ghost && game.ghostPath) {
+      const n = game.ghostPath.poses.length;
+      game.ghost.t += dtReal * 6; // poses are 0.5 m apart
+      const i = Math.floor(game.ghost.t) % (n + 12);
+      game.ghost.rig.units = game.ghostPath.poses[Math.min(i, n - 1)].map((u) => ({ ...u }));
+    }
     updateCamera(dtReal);
     if (game.toastTimer > 0) {
       game.toastTimer -= dtReal;
       if (game.toastTimer <= 0) $("#toast").classList.add("hidden");
     }
     updateHud();
+    if (game.status === "driving" && !paused) updateTips();
     sound.update(true, game.drive.rpm, input.throttle, game.drive.selector === "R");
 
     const scene = {
@@ -643,6 +732,7 @@ function frame(now) {
       activeBay: game.activeBay,
       prediction: null,
       particles: game.particles,
+      ghost: game.ghost ? game.ghost.rig : null,
       lights: { braking: input.brake > 0.05, reversing: game.drive.selector === "R" },
     };
     if (!game.level) {
