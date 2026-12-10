@@ -26,7 +26,16 @@ button:active, button.held { filter: brightness(1.35); }
 }
 /* let menu buttons scroll the page when you swipe on them */
 .screen button, .screen label { touch-action: pan-y; }
-#menu { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; }
+#menu {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+  background: linear-gradient(90deg, rgba(20,22,26,.92) 0%, rgba(20,22,26,.75) 38%, rgba(20,22,26,.1) 65%, rgba(20,22,26,0) 100%);
+}
+@media (orientation: landscape) {
+  #menu { align-items: flex-start; padding-left: calc(6vw + var(--safe-l)); }
+  #menu .title-block { text-align: left; }
+  h1 { font-size: clamp(34px, 6vw, 56px); }
+}
+h1 { text-shadow: 0 3px 0 #7a5410, 0 8px 24px rgba(0,0,0,.6); }
 .title-block { text-align: center; }
 h1 { font-size: 44px; letter-spacing: .12em; margin: 0; color: var(--accent); font-weight: 900; }
 .sub { color: var(--dim); margin: 6px 0 0; }

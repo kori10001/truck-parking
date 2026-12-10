@@ -826,17 +826,30 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-// a truck slowly driving around behind the menus
-const menuRig = new Rig(comboById("semi"));
-menuRig.placeStraight(0, 0, 0);
-let menuT = 0;
+// Attract mode behind the menus: a semi reversing into an alley dock along the solver's path
+let menuScene = null;
+function setupMenuScene() {
+  const combo = comboById("semi");
+  const level = buildLevel(levelSpecs("semi")[3], "semi");
+  const sol = solveLevel(level, combo);
+  menuScene = { level, combo, rig: new Rig(combo), path: sol.ok ? reversePath(level, combo, sol) : null, t: 0 };
+  if (!menuScene.path) menuScene.rig.placeStraight(level.start.x, level.start.y, level.start.th);
+}
 function drawMenuBackground(dt, w, h, dpr) {
-  menuT += dt;
-  menuRig.steer = Math.sin(menuT * 0.25) * 0.25;
-  menuRig.step(4, dt);
-  const u = menuRig.units[0];
-  const T = cameraTransform({ x: u.x, y: u.y, scale: 9, rot: Math.PI / 2, anchorY: 0.5 }, w, h).map((v) => v * dpr);
-  drawScene(ctx, T, canvas.width, canvas.height, { rig: menuRig, freeRoam: { chunks: [], cones: [] } });
+  if (!menuScene) setupMenuScene();
+  const m = menuScene;
+  m.t += dt * 4;
+  if (m.path) {
+    const n = m.path.poses.length;
+    const i = Math.floor(m.t) % (n + 16);
+    m.rig.units = m.path.poses[Math.min(i, n - 1)].map((u) => ({ ...u }));
+    m.rig.steer = m.path.steers[Math.min(i, n - 1)];
+  }
+  const b = m.level.bay;
+  const wide = w > h;
+  const T = cameraTransform({ x: b.cx, y: b.cy + (b.th > 0 ? 8 : -8), scale: Math.min(w * 0.55, h * 1.5) / 48, rot: Math.PI / 2, anchorX: wide ? 0.7 : 0.5, anchorY: 0.5 }, w, h).map((v) => v * dpr);
+  const inside = m.rig.bodies().every((q) => corners(q).every((p) => pointInBox(p, b, 0.02)));
+  drawScene(ctx, T, canvas.width, canvas.height, { rig: m.rig, level: m.level, bayState: inside ? "inside" : "", lights: { reversing: true } });
 }
 
 document.addEventListener("visibilitychange", () => {
