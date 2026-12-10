@@ -73,6 +73,21 @@ class Sound {
     src.start();
   }
   airBrake() { this.noise(0.6, 0.25, 3000); }
+  shift() { this.noise(0.12, 0.12, 900); }
+  click() {
+    if (!this.ctx || !settings.sound) return;
+    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.frequency.value = 1800; g.gain.value = 0.05;
+    o.connect(g).connect(this.ctx.destination);
+    o.start(); o.stop(this.ctx.currentTime + 0.03);
+  }
+  error() {
+    if (!this.ctx || !settings.sound) return;
+    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.type = "square"; o.frequency.value = 220; g.gain.value = 0.05;
+    o.connect(g).connect(this.ctx.destination);
+    o.start(); o.stop(this.ctx.currentTime + 0.18);
+  }
   crash() { this.noise(0.4, 0.6, 180); }
 }
 const sound = new Sound();
@@ -109,7 +124,8 @@ function goFullscreen() {
 // Back button (Android / browser): go up one level instead of closing the app
 function handleBack() {
   if (currentScreen === "game" && game) {
-    if (!$("#result").classList.contains("hidden")) { game = null; show("levels"); }
+    if (game.replay) { $("#replayDone").click(); }
+    else if (!$("#result").classList.contains("hidden")) { game = null; show("levels"); }
     else if (paused) { game = null; show("levels"); }
     else setPaused(true);
     return true;
@@ -224,13 +240,16 @@ const input = new Input({
     const dt = game.drive;
     let pos = x;
     if (typeof x === "number") pos = order[Math.max(0, Math.min(2, order.indexOf(dt.selector) + x))];
-    dt.select(pos, input.brake > 0.2);
+    const before = dt.selector;
+    if (dt.select(pos, input.brake > 0.2)) { if (dt.selector !== before) { sound.click(); buzz(15); } }
+    else { sound.error(); buzz([30, 40, 30]); }
   },
   park: () => {
     if (!game || paused || game.status !== "driving") return;
     const was = game.drive.parkingBrake;
     game.drive.togglePark();
     if (!was && game.drive.parkingBrake) { sound.airBrake(); onParked(); }
+    else if (was && !game.drive.parkingBrake) sound.noise(0.25, 0.12, 2200);
   },
   camera: () => { if (game) { cam.mode = cam.mode === "top" ? "chase" : "top"; updateHudButtons(); } },
   mirrors: () => { if (game) { game.mirrors = !game.mirrors; updateHudButtons(); } },
@@ -248,6 +267,7 @@ function startGame(comboId, spec) {
   if (level) rig.placeStraight(level.start.x, level.start.y, level.start.th);
   else rig.placeStraight(0, 0, Math.PI / 2);
   $("#ghostOff").classList.add("hidden");
+  $("#replayDone").classList.add("hidden");
   $("#demoBtn").classList.toggle("hidden", !level);
   game = {
     combo, spec, level, rig,
@@ -257,6 +277,7 @@ function startGame(comboId, spec) {
     status: "driving", mirrors: settings.mirrors, toastTimer: 0,
     chunks: new Map(), knocked: 0, distance: 0, activeBay: null,
     particles: [], shake: 0,
+    frames: [], frameT: 0, replay: null, mirrorWide: false,
   };
   input.turns = settings.turns;
   input.setScheme(settings.scheme);
@@ -317,6 +338,20 @@ $("#quitBtn").addEventListener("click", () => { game = null; show("levels"); });
 $("#camBtn").addEventListener("click", () => input.actions.camera());
 $("#mirBtn").addEventListener("click", () => input.actions.mirrors());
 $("#resLevels").addEventListener("click", () => { game = null; show("levels"); });
+$("#resReplay").addEventListener("click", () => {
+  if (!game || game.frames.length < 2) return;
+  game.replay = { t: 0, finalUnits: game.rig.units.map((u) => ({ ...u })) };
+  $("#result").classList.add("hidden");
+  $("#replayDone").classList.remove("hidden");
+  toast("Replay at 3x speed", 2);
+});
+$("#replayDone").addEventListener("click", () => {
+  if (!game?.replay) return;
+  game.rig.units = game.replay.finalUnits;
+  game.replay = null;
+  $("#replayDone").classList.add("hidden");
+  $("#result").classList.remove("hidden");
+});
 $("#resRetry").addEventListener("click", () => startGame(game.combo.id, game.spec));
 $("#resNext").addEventListener("click", () => {
   const specs = levelSpecs(game.combo.id);
@@ -436,6 +471,7 @@ function showResult(title, stars, lines, hasNext) {
   $("#resStars").innerHTML = stars ? "<span>&#9733;</span>".repeat(stars) + '<span class="off">&#9733;</span>'.repeat(3 - stars) : "";
   $("#resDetails").innerHTML = lines.map((l) => l.replace(/ /g, "&nbsp;")).join("<br>");
   $("#resNext").classList.toggle("hidden", !hasNext);
+  $("#resReplay").classList.toggle("hidden", !game || game.frames.length < 10);
   $("#result").classList.remove("hidden");
 }
 
@@ -451,7 +487,9 @@ function physics(dt) {
   const ds = Math.max(-STEER_RATE * dt, Math.min(STEER_RATE * dt, target - rig.steer));
   rig.steer += ds;
 
+  const gearBefore = drv.gear;
   const v = drv.update(dt, input.throttle, input.brake);
+  if (drv.gear !== gearBefore) sound.shift();
   const before = rig.units.map((u) => ({ ...u }));
   rig.step(v, dt);
   g.distance += Math.abs(v * dt);
@@ -523,6 +561,12 @@ function physics(dt) {
   if (g.particles.length && g.particles[0].life <= 0) g.particles = g.particles.filter((p) => p.life > 0);
 
   g.time += dt;
+  // record for the replay (10 per second)
+  g.frameT += dt;
+  if (g.frameT >= 0.1) {
+    g.frameT = 0;
+    g.frames.push({ u: rig.units.map((x) => ({ ...x })), s: rig.steer, r: drv.selector === "R" });
+  }
 
   // level complete: stopped, parking brake on, whole rig inside the bay
   if (g.level && drv.parkingBrake && Math.abs(drv.v) < 0.05 && rigInside(g.level.bay)) finishLevel();
@@ -605,6 +649,16 @@ function updateCamera(dt) {
   let startDist = 0, startZoom = 1;
   const canvas = $("#view");
   canvas.addEventListener("pointerdown", (e) => {
+    // tap a mirror: switch between the main mirror and the wide-angle mirror
+    if (game?.mirrors) {
+      for (const m of mirrorRects(innerWidth, innerHeight)) {
+        if (e.clientX >= m.x && e.clientX <= m.x + m.w && e.clientY >= m.y && e.clientY <= m.y + m.h) {
+          game.mirrorWide = !game.mirrorWide;
+          toast(game.mirrorWide ? "Wide-angle mirrors" : "Main mirrors", 1.2);
+          return;
+        }
+      }
+    }
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pts.size === 2) {
       const [a, b] = [...pts.values()];
@@ -709,6 +763,14 @@ function frame(now) {
     } else if (game.status !== "driving") {
       game.drive.v = 0;
     }
+    if (game.replay) {
+      // 3x speed, 1.5 s pause at the end, then loop
+      game.replay.t += dtReal * 30;
+      const n = game.frames.length;
+      const i = Math.floor(game.replay.t) % (n + 45);
+      const f = game.frames[Math.min(i, n - 1)];
+      if (f) { game.rig.units = f.u.map((x) => ({ ...x })); game.rig.steer = f.s; }
+    }
     // ghost demo: replays the solver's parking path at 3 m/s, holds 2 s at the end, loops
     if (game.ghost && game.ghostPath) {
       const n = game.ghostPath.poses.length;
@@ -752,7 +814,9 @@ function frame(now) {
     drawScene(ctx, T, canvas.width, canvas.height, scene);
     if (game.mirrors) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      for (const m of mirrorRects(w, h)) drawMirror(ctx, game.rig, m.side, m, scene, dpr, game.rigLength);
+      // wide-angle: see about twice as much, smaller
+      const mirrorSpan = game.mirrorWide ? game.rigLength * 2 + 20 : game.rigLength;
+      for (const m of mirrorRects(w, h)) drawMirror(ctx, game.rig, m.side, m, scene, dpr, mirrorSpan);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
   } else {

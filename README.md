@@ -42,13 +42,26 @@ The steering ratio is adjustable (1.5 to 4.5 turns lock to lock; a real truck is
 
 - Kinematic trailer model: trailer axles follow their hitch without sliding sideways, so
   reversing is unstable and needs constant correction, like the real thing.
-- Automated 12-speed gearbox with engine rpm, auto shifting, creep at walking pace when no
-  pedal is pressed, R / N / D selector that only changes direction at a standstill.
-  Reverse tops out at about 10 km/h.
+- Automated 12-speed gearbox with engine rpm and auto shifting, R / N / D selector that only
+  changes direction at a standstill. No creep: release the gas and the truck rolls to a stop
+  and holds itself. Touch pedals are analog (press higher = more); while the clutch slips the
+  pedal asks for a speed, so a light touch gives a steady crawl. Reverse tops out at ~10 km/h.
 - Parking brake: the level only counts when you set it, fully inside the bay.
 - Mirrors: left and right views from the cab, flipped like real mirrors. The driver sits on
   the left, so the right side is the blind side.
 - Jackknife at 85 degrees, reverse beeper, air brake sound.
+
+## Features
+
+- 7-8 levels per truck (35 total), including expert and night levels, plus a daily challenge
+  and a random level generator. Stars for time, pull-ups and accuracy; best times saved.
+- Free roam: an endless lot with painted practice bays, cone slaloms and cone boxes.
+- Top-down and chase cameras, drag the map to look around, pinch to zoom.
+- Mirrors (tap one to switch between main and wide-angle).
+- "Show me how": a ghost truck replays a parking path found by the solver (costs a star).
+- Replay of your run from the result screen.
+- Night levels with headlights, reverse lights, yard lamps and dock lights.
+- Sound: engine, reverse beeper, air brake, gear shifts. Vibration on contact.
 
 ## Levels
 
@@ -63,7 +76,16 @@ driver's side or blind side). Each level is one line, for example:
 The bay length is sized to the vehicle automatically. There's also a random level
 generator and an endless free-roam lot with practice bays and cones.
 
+## Solver
+
+`www/js/solver.js` proves levels are possible. The no-slip trailer model is reversible, so
+if the rig can drive *forward* out of the parked position and end up straight on the road
+without touching anything, then reversing along exactly that path parks it. Forward driving
+is stable, so a small beam search finds such a path in well under a second. The tests use it
+on every level, and the in-game ghost demo replays the path it finds.
+
 ## Tests
 
-`npm test` checks the trailer physics, the gearbox, and that every level (including
-hundreds of random ones) starts clear of obstacles and has a bay the rig fits in.
+`npm test` checks the trailer physics, the gearbox (no creep, auto-hold, crawl control),
+that every level starts clear of obstacles and has a bay the rig fits in, and that every
+hand-made level (plus a sample of random ones) is solvable.
