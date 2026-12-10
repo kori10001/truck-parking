@@ -160,16 +160,16 @@ const PACKS = {
   "double-big-small": [
     { id: "d1", name: "Straight back", template: "back", gap: 10, bayWidth: 4.0 },
     { id: "d2", name: "Next lane over", template: "back", gap: 14, offset: 4.5, bayWidth: 3.9 },
-    { id: "d3", name: "Shallow angle", template: "bay", angle: 30, roadWidth: 24, bayWidth: 3.9 },
-    { id: "d4", name: "Angled bay", template: "bay", angle: 45, roadWidth: 28, bayWidth: 3.8 },
-    { id: "d5", name: "Alley dock (expert)", template: "bay", angle: 90, roadWidth: 36, bayWidth: 3.8 },
+    { id: "d3", name: "Shallow angle", template: "bay", angle: 30, roadWidth: 20, bayWidth: 3.9 },
+    { id: "d4", name: "Angled bay", template: "bay", angle: 45, roadWidth: 23, bayWidth: 3.8 },
+    { id: "d5", name: "Alley dock (expert)", template: "bay", angle: 90, roadWidth: 28, bayWidth: 3.8 },
   ],
   "double-small-big": [
     { id: "e1", name: "Straight back", template: "back", gap: 10, bayWidth: 4.0 },
     { id: "e2", name: "Next lane over", template: "back", gap: 14, offset: 4.5, bayWidth: 3.9 },
-    { id: "e3", name: "Shallow angle", template: "bay", angle: 30, roadWidth: 24, bayWidth: 3.9 },
-    { id: "e4", name: "Angled, blind side", template: "bay", angle: 45, side: "blind", roadWidth: 28, bayWidth: 3.8 },
-    { id: "e5", name: "Alley dock (expert)", template: "bay", angle: 90, roadWidth: 36, bayWidth: 3.8 },
+    { id: "e3", name: "Shallow angle", template: "bay", angle: 30, roadWidth: 21, bayWidth: 3.9 },
+    { id: "e4", name: "Angled, blind side", template: "bay", angle: 45, side: "blind", roadWidth: 24, bayWidth: 3.8 },
+    { id: "e5", name: "Alley dock (expert)", template: "bay", angle: 90, roadWidth: 29, bayWidth: 3.8 },
   ],
   hct: [
     { id: "h1", name: "Straight back", template: "back", gap: 12, bayWidth: 4.0 },

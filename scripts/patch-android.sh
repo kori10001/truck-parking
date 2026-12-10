@@ -7,13 +7,16 @@ if ! grep -q 'screenOrientation' "$MANIFEST"; then
   sed -i '0,/<activity/s//<activity android:screenOrientation="sensorLandscape"/' "$MANIFEST"
 fi
 ACT=$(find android/app/src/main/java -name MainActivity.java | head -1)
-if [[ -n "$ACT" ]] && ! grep -q FLAG_KEEP_SCREEN_ON "$ACT"; then
+if [[ -n "$ACT" ]] && ! grep -q hideSystemBars "$ACT"; then
   PKG_LINE=$(grep '^package' "$ACT")
   cat > "$ACT" <<JAVA
 $PKG_LINE
 
 import android.os.Bundle;
 import android.view.WindowManager;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -22,8 +25,23 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         // don't let the screen dim in the middle of a reverse
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        hideSystemBars();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) hideSystemBars();
+    }
+
+    // Full screen: hide the status bar and navigation bar. Swipe from the edge shows them briefly.
+    private void hideSystemBars() {
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        WindowInsetsControllerCompat c = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        c.hide(WindowInsetsCompat.Type.systemBars());
+        c.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
     }
 }
 JAVA
 fi
-echo "Android project patched (landscape, screen stays on)"
+echo "Android project patched (landscape, full screen, screen stays on)"

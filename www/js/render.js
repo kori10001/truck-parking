@@ -170,7 +170,14 @@ export function drawRig(ctx, rig, opts = {}) {
     const s = rig.specs[i], b = bodies[i];
     if (s.kind === "truck") drawTruck(ctx, rig, i, b, s);
     else if (s.kind === "dolly") fillBox(ctx, b, s.color, "#222", 0.06);
-    else drawTrailer(ctx, b, s, opts.trailerAlpha ?? 1);
+    else {
+      drawTrailer(ctx, b, s, opts.trailerAlpha ?? 1);
+      if (s.fifthWheel) {
+        const h = rig.hitchPoint(i);
+        ctx.fillStyle = "#1c1c1c";
+        ctx.beginPath(); ctx.arc(h.x, h.y, 0.55, 0, Math.PI * 2); ctx.fill();
+      }
+    }
   }
   // steered front wheels on top so you can see the steering angle
   ctx.fillStyle = "#151515";

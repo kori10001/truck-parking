@@ -25,8 +25,8 @@ WASD/arrows, Q/E gear, Space parking brake, C camera, M mirrors, Esc pause).
 |---|---|---|---|
 | 1 | Box truck (rigid, no trailer) | 9.6 m | 14 t |
 | 2 | Tractor + 13.6 m semi-trailer | 16.6 m | 40 t |
-| 3 | Tractor + 13.6 m semi + dolly + 7.8 m semi | 27.3 m | 56 t |
-| 4 | Tractor + 7.8 m semi + dolly + 13.6 m semi | 27.4 m | 60 t |
+| 3 | B-double: 11.5 m lead trailer + 7.8 m semi (no dolly) | 20.3 m | 52 t |
+| 4 | B-double: 7 m lead trailer + 13.6 m semi (no dolly) | 21.7 m | 56 t |
 | 5 | HCT A-double: 13.6 m semi + dolly + 13.6 m semi | 32.5 m | 74 t |
 
 ## Controls (Settings)

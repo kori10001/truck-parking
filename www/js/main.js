@@ -90,7 +90,19 @@ function show(id) {
   screen = id;
 }
 let screen = "menu";
-$$("[data-go]").forEach((b) => b.addEventListener("click", () => show(b.dataset.go)));
+$$("[data-go]").forEach((b) => b.addEventListener("click", () => {
+  if (b.dataset.go === "vehicles") goFullscreen();
+  show(b.dataset.go);
+}));
+
+// In a phone browser: hide the browser/status bars and lock landscape (the app does this natively)
+function goFullscreen() {
+  const el = document.documentElement;
+  if (document.fullscreenElement || !el.requestFullscreen) return;
+  el.requestFullscreen({ navigationUI: "hide" })
+    .then(() => window.screen.orientation?.lock?.("landscape").catch(() => {}))
+    .catch(() => {});
+}
 
 let currentCombo = "semi";
 

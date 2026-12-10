@@ -38,6 +38,20 @@ export const UNITS = {
     axles: [{ at: 0.655 }, { at: -0.655 }],
     color: "#e3c84b",
   },
+  // B-double lead trailers: fifth wheel at the rear, just behind the axle group,
+  // so the second semi couples straight on (no dolly), like the ETS2 doubles.
+  leadLong: {
+    kind: "trailer", name: "B-double lead trailer 11.5 m", width: 2.55, length: 11.5,
+    kingpinToAxle: 8.4, kingpinFront: 1.6, hitchBack: 0.5,
+    axles: [{ at: 1.31 }, { at: 0 }, { at: -1.31 }], fifthWheel: true,
+    color: "#e9e6dc",
+  },
+  leadShort: {
+    kind: "trailer", name: "B-double lead trailer 7 m", width: 2.55, length: 7.0,
+    kingpinToAxle: 4.6, kingpinFront: 1.0, hitchBack: 0.5,
+    axles: [{ at: 0.655 }, { at: -0.655 }], fifthWheel: true,
+    color: "#e3c84b",
+  },
   dolly: {
     kind: "dolly", name: "Converter dolly", width: 2.5, length: 2.4,
     kingpinToAxle: 3.6, hitchBack: 0, // fifth wheel over the axle group
@@ -59,14 +73,14 @@ export const COMBOS = [
     mass: 40000, engine: { torque: 2500, hp: 500 },
   },
   {
-    id: "double-big-small", name: "Semi + short double", units: ["tractor", "semi", "dolly", "short"],
-    blurb: "13.6 m semi, dolly and a short 7.8 m trailer. Three pivots.",
-    mass: 56000, engine: { torque: 3000, hp: 620 },
+    id: "double-big-small", name: "Double: long + short", units: ["tractor", "leadLong", "short"],
+    blurb: "B-double: long lead trailer with a short semi coupled straight on. Two pivots.",
+    mass: 52000, engine: { torque: 3000, hp: 620 },
   },
   {
-    id: "double-small-big", name: "Short semi + long double", units: ["tractor", "short", "dolly", "semi"],
-    blurb: "Short semi in front, full 13.6 m trailer behind the dolly.",
-    mass: 60000, engine: { torque: 3000, hp: 620 },
+    id: "double-small-big", name: "Double: short + long", units: ["tractor", "leadShort", "semi"],
+    blurb: "B-double: short lead trailer, full 13.6 m semi behind it. Two pivots.",
+    mass: 56000, engine: { torque: 3000, hp: 620 },
   },
   {
     id: "hct", name: "HCT A-double", units: ["tractor", "semi", "dolly", "semi"],
