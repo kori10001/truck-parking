@@ -14,7 +14,7 @@ const DEG = 180 / Math.PI;
 // ---------- persistence ----------
 const SETTINGS_KEY = "truck-parking-settings-v1";
 const PROGRESS_KEY = "truck-parking-progress-v1";
-const DEFAULT_SETTINGS = { scheme: "wheel", turns: 3, camera: "top", mirrors: true, assist: true, sound: true, haptics: true };
+const DEFAULT_SETTINGS = { scheme: "wheel", turns: 3, wheelReturn: "moving", camera: "top", mirrors: true, assist: true, sound: true, haptics: true };
 const loadJSON = (k, d) => { try { return { ...d, ...JSON.parse(localStorage.getItem(k) || "{}") }; } catch { return { ...d }; } };
 const saveJSON = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } };
 let settings = loadJSON(SETTINGS_KEY, DEFAULT_SETTINGS);
@@ -204,6 +204,7 @@ function buildLevelList() {
 function syncSettingsUI() {
   $$("#setScheme button").forEach((b) => b.classList.toggle("on", b.dataset.val === settings.scheme));
   $$("#setCamera button").forEach((b) => b.classList.toggle("on", b.dataset.val === settings.camera));
+  $$("#setReturn button").forEach((b) => b.classList.toggle("on", b.dataset.val === settings.wheelReturn));
   $("#setTurns").value = settings.turns;
   $("#turnsVal").textContent = `(${settings.turns})`;
   $("#setMirrors").checked = settings.mirrors;
@@ -212,14 +213,15 @@ function syncSettingsUI() {
   $("#setHaptics").checked = settings.haptics;
   const notes = {
     controller: "Bluetooth or USB gamepad. Left stick steers, RT gas, LT brake, RB/LB gear selector, X parking brake, Y camera.",
-    wheel: "Drag the steering wheel. It stays where you leave it, like a real truck at low speed. Double tap to centre.",
+    wheel: "Drag the steering wheel. Double tap it to centre.",
     arrows: "Hold left / right. Steering returns to the centre when you let go.",
-    arrowsWheel: "Left / right turn the steering wheel. It stays where you leave it.",
+    arrowsWheel: "Left / right turn the steering wheel.",
   };
   $("#schemeNote").textContent = notes[settings.scheme];
 }
 $$("#setScheme button").forEach((b) => b.addEventListener("click", () => { settings.scheme = b.dataset.val; saveSettings(); syncSettingsUI(); }));
 $$("#setCamera button").forEach((b) => b.addEventListener("click", () => { settings.camera = b.dataset.val; saveSettings(); syncSettingsUI(); }));
+$$("#setReturn button").forEach((b) => b.addEventListener("click", () => { settings.wheelReturn = b.dataset.val; saveSettings(); syncSettingsUI(); }));
 $("#setTurns").addEventListener("input", (e) => { settings.turns = Number(e.target.value); saveSettings(); syncSettingsUI(); });
 for (const [id, key] of [["#setMirrors", "mirrors"], ["#setAssist", "assist"], ["#setSound", "sound"], ["#setHaptics", "haptics"]]) {
   $(id).addEventListener("change", (e) => { settings[key] = e.target.checked; saveSettings(); });
@@ -280,6 +282,7 @@ function startGame(comboId, spec) {
     frames: [], frameT: 0, replay: null, mirrorWide: false,
   };
   input.turns = settings.turns;
+  input.wheelReturn = settings.wheelReturn;
   input.setScheme(settings.scheme);
   input.reset();
   cam.mode = settings.camera;
@@ -767,7 +770,7 @@ function frameBody(now) {
   }
 
   if (game) {
-    input.update(dtReal);
+    input.update(dtReal, game.drive.v);
     if (!paused && game.status === "driving") {
       const n = 4;
       for (let i = 0; i < n && game.status === "driving"; i++) physics(dtReal / n);

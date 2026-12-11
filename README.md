@@ -32,11 +32,13 @@ WASD/arrows, Q/E gear, Space parking brake, C camera, M mirrors, Esc pause).
 ## Controls (Settings)
 
 - **Controller**: left stick steers, RT gas, LT brake, RB/LB gear selector (R N D), X parking brake, Y camera, Start pause
-- **Steering wheel**: drag the on-screen wheel; it stays where you leave it (double tap = centre)
+- **Steering wheel**: drag the on-screen wheel (double tap = centre)
 - **Arrows**: hold left/right, self-centres when released
-- **Arrows + wheel**: arrows turn the wheel, which stays put
+- **Arrows + wheel**: arrows turn the on-screen wheel
 
-The steering ratio is adjustable (1.5 to 4.5 turns lock to lock; a real truck is ~4).
+The steering ratio is adjustable (1.5 to 4.5 turns lock to lock; a real truck is ~4), and so is
+whether the on-screen wheel returns to centre by itself: never, while moving (like a real
+truck: faster = quicker return, default) or always.
 
 ## Realism
 

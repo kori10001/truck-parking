@@ -17,6 +17,8 @@ export class Input {
     this.actions = actions; // { selector(dir|pos), park(), camera(), mirrors(), pause(), confirm() }
     this.scheme = "wheel";
     this.turns = 3; // steering wheel turns lock to lock
+    this.wheelReturn = "moving"; // "off" | "moving" | "always": does the wheel recentre by itself?
+    this.wheelHeld = false;      // a finger is on the on-screen wheel
     this.wheelDeg = 0;
     this.steer = 0;
     this.throttle = 0;
@@ -107,6 +109,7 @@ export class Input {
     wrap.addEventListener("pointerdown", (e) => {
       e.preventDefault();
       active = e.pointerId;
+      this.wheelHeld = true;
       lastAng = angleAt(e);
       try { wrap.setPointerCapture(e.pointerId); } catch { /* ignore */ }
       const now = performance.now();
@@ -123,7 +126,7 @@ export class Input {
       // screen clockwise = steer right = negative
       this.wheelDeg = Math.max(-this.maxWheelDeg, Math.min(this.maxWheelDeg, this.wheelDeg - d));
     });
-    const end = (e) => { if (e.pointerId === active) active = null; };
+    const end = (e) => { if (e.pointerId === active) { active = null; this.wheelHeld = false; } };
     wrap.addEventListener("pointerup", end);
     wrap.addEventListener("pointercancel", end);
 
@@ -156,8 +159,8 @@ export class Input {
     return null;
   }
 
-  // Called every frame with the real frame time
-  update(dt) {
+  // Called every frame with the real frame time and the truck's speed (m/s, signed)
+  update(dt, speed = 0) {
     const k = this.keys;
     const kLeft = k.has("ArrowLeft") || k.has("KeyA");
     const kRight = k.has("ArrowRight") || k.has("KeyD");
@@ -209,10 +212,22 @@ export class Input {
         this.wheelDeg = Math.abs(this.wheelDeg) <= back ? 0 : this.wheelDeg - Math.sign(this.wheelDeg) * back;
       }
     } else if (this.scheme === "arrowsWheel" || kLeft || kRight) {
-      // arrows turn the wheel, which stays where it is
+      // arrows turn the wheel
       const rate = 360; // deg/s, like turning a real wheel hand over hand
       if (left && !right) this.wheelDeg = Math.min(max, this.wheelDeg + rate * dt);
       if (right && !left) this.wheelDeg = Math.max(-max, this.wheelDeg - rate * dt);
+    }
+
+    // Self-centring (setting) for the on-screen wheel, when nobody is turning it.
+    // "moving" works like a real truck's caster: the faster you go, the quicker it comes back
+    // (a bit weaker in reverse). "always" returns at a steady pace even when standing still.
+    const touching = this.wheelHeld || left || right;
+    const wheelScheme = this.scheme === "wheel" || this.scheme === "arrowsWheel";
+    if (wheelScheme && !touching && (padSteer === null || padSteer === 0) && this.wheelReturn !== "off") {
+      const v = Math.abs(speed);
+      const rate = this.wheelReturn === "always" ? 300 : Math.min(540, v * (speed >= 0 ? 160 : 100));
+      const back = rate * dt;
+      this.wheelDeg = Math.abs(this.wheelDeg) <= back ? 0 : this.wheelDeg - Math.sign(this.wheelDeg) * back;
     }
     this.wheelDeg = Math.max(-max, Math.min(max, this.wheelDeg));
     this.steer = this.wheelDeg / max;
