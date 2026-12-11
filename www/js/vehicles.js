@@ -214,6 +214,8 @@ export class Rig {
             y: u.y + d.y * ax.at + n.y * track * side,
             th: u.th + (ax.steer ? this.steer : 0),
             dual: !!ax.dual,
+            unit: i,
+            steer: !!ax.steer,
           });
         }
       }
@@ -228,19 +230,36 @@ export class Rig {
     return r;
   }
 
+  // Role of each unit for the path lines: "truck" (tractor), "trailer1" (front trailer of a
+  // double), "dolly", "last" (rearmost unit; for the rigid truck that's the truck itself).
+  roles() {
+    const n = this.units.length;
+    return this.specs.map((s, i) => (i === n - 1 ? "last" : i === 0 ? "truck" : s.kind === "dolly" ? "dolly" : "trailer1"));
+  }
+
   // Predicted path of the rear corners of the last unit if the current steering is held.
   predictRear(direction, distance = 25, step = 0.5) {
+    const all = this.predictUnits(direction, distance, step, [this.units.length - 1]);
+    return all[0];
+  }
+
+  // Predicted rear-corner paths of the chosen units (indices), in one simulation run.
+  predictUnits(direction, distance = 25, step = 0.5, which = null) {
+    const idx = which || this.units.map((_, i) => i);
     const r = this.clone();
-    const left = [], right = [];
+    const out = idx.map((i) => ({ unit: i, left: [], right: [] }));
     for (let s = 0; s <= distance; s += step) {
-      const b = r.bodies()[r.units.length - 1];
-      const d = dir(b.th), n = { x: -d.y, y: d.x };
-      const rx = b.cx - d.x * b.hl, ry = b.cy - d.y * b.hl;
-      left.push({ x: rx + n.x * b.hw, y: ry + n.y * b.hw });
-      right.push({ x: rx - n.x * b.hw, y: ry - n.y * b.hw });
+      const bodies = r.bodies();
+      idx.forEach((i, k) => {
+        const b = bodies[i];
+        const d = dir(b.th), n = { x: -d.y, y: d.x };
+        const rx = b.cx - d.x * b.hl, ry = b.cy - d.y * b.hl;
+        out[k].left.push({ x: rx + n.x * b.hw, y: ry + n.y * b.hw });
+        out[k].right.push({ x: rx - n.x * b.hw, y: ry - n.y * b.hw });
+      });
       r.step(direction * step, 1);
       if (r.jackknifed()) break;
     }
-    return { left, right };
+    return out;
   }
 }

@@ -71,7 +71,19 @@
     <div class="set-group toggles">
       <label><input type="checkbox" id="setMirrors"> Mirrors</label>
       <label><input type="checkbox" id="setGuide"> Steering guide (yellow wheels + arrow)</label>
-      <label><input type="checkbox" id="setAssist"> Path prediction lines</label>
+    </div>
+    <div class="set-group">
+      <div class="set-label">Path lines and highlighted wheels, per part</div>
+      <div class="path-grid">
+        <span></span><span class="path-head">Line</span><span class="path-head">Wheels</span>
+        <span class="path-name"><span class="swatch" style="background:rgb(93,200,255)"></span>Last trailer / rigid truck</span><input type="checkbox" id="setAssist"><input type="checkbox" id="setWheelsLast">
+        <span class="path-name"><span class="swatch" style="background:rgb(240,110,230)"></span>Dolly (HCT)</span><input type="checkbox" id="setPathDolly"><input type="checkbox" id="setWheelsDolly">
+        <span class="path-name"><span class="swatch" style="background:rgb(255,160,60)"></span>Front trailer (doubles, HCT)</span><input type="checkbox" id="setPathTrailer1"><input type="checkbox" id="setWheelsTrailer1">
+        <span class="path-name"><span class="swatch" style="background:rgb(120,235,120)"></span>Truck / tractor (drive axle)</span><input type="checkbox" id="setPathTruck"><input type="checkbox" id="setWheelsTruck">
+      </div>
+      <div class="set-note">Each line shows where that part's rear end will go if you keep the steering as it is.</div>
+    </div>
+    <div class="set-group toggles">
       <label><input type="checkbox" id="setSound"> Sound</label>
       <label><input type="checkbox" id="setHaptics"> Vibration</label>
     </div>
@@ -149,6 +161,7 @@
     <button class="big-btn" id="resumeBtn">Resume</button>
     <button class="big-btn secondary" id="demoBtn">Show me how (ghost)</button>
     <button class="big-btn secondary" id="restartBtn">Restart</button>
+    <button class="big-btn secondary" id="pauseSettingsBtn">Settings</button>
     <button class="big-btn secondary" id="quitBtn">Level select</button>
   </div>
 </section>

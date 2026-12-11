@@ -3,7 +3,7 @@ import { Rig, COMBOS, comboById, wrapAngle } from "./vehicles.js";
 import { Drivetrain } from "./drivetrain.js";
 import { buildLevel, levelSpecs, randomSpec, freeRoamChunk, CHUNK } from "./levels.js";
 import { boxesOverlap, circleBoxOverlap, corners, pointInBox, toLocal } from "./geometry.js";
-import { cameraTransform, drawScene, drawMirror, drawRigPreview } from "./render.js";
+import { cameraTransform, drawScene, drawMirror, drawRigPreview, PATH_COLORS } from "./render.js";
 import { Input } from "./input.js";
 import { solveLevel, reversePath } from "./solver.js";
 
@@ -14,7 +14,7 @@ const DEG = 180 / Math.PI;
 // ---------- persistence ----------
 const SETTINGS_KEY = "truck-parking-settings-v1";
 const PROGRESS_KEY = "truck-parking-progress-v1";
-const DEFAULT_SETTINGS = { scheme: "wheel", turns: 3, wheelReturn: "moving", steerGuide: true, camera: "top", mirrors: true, assist: true, sound: true, haptics: true };
+const DEFAULT_SETTINGS = { scheme: "wheel", turns: 3, wheelReturn: "moving", steerGuide: true, pathTruck: true, pathTrailer1: true, pathDolly: true, wheelsLast: true, wheelsTruck: true, wheelsTrailer1: true, wheelsDolly: true, camera: "top", mirrors: true, assist: true, sound: true, haptics: true };
 const loadJSON = (k, d) => { try { return { ...d, ...JSON.parse(localStorage.getItem(k) || "{}") }; } catch { return { ...d }; } };
 const saveJSON = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } };
 let settings = loadJSON(SETTINGS_KEY, DEFAULT_SETTINGS);
@@ -108,6 +108,7 @@ function show(id) {
 }
 let currentScreen = "menu";
 $$("[data-go]").forEach((b) => b.addEventListener("click", () => {
+  if (settingsOverGame && b.closest("#settings")) { closeGameSettings(); return; }
   if (b.dataset.go === "vehicles") goFullscreen();
   show(b.dataset.go);
 }));
@@ -123,6 +124,7 @@ function goFullscreen() {
 
 // Back button (Android / browser): go up one level instead of closing the app
 function handleBack() {
+  if (settingsOverGame) { closeGameSettings(); return true; }
   if (currentScreen === "game" && game) {
     if (game.replay) { $("#replayDone").click(); }
     else if (!$("#result").classList.contains("hidden")) { game = null; show("levels"); }
@@ -212,6 +214,10 @@ function syncSettingsUI() {
   $("#setSound").checked = settings.sound;
   $("#setHaptics").checked = settings.haptics;
   $("#setGuide").checked = settings.steerGuide;
+  $("#setPathTruck").checked = settings.pathTruck;
+  $("#setPathTrailer1").checked = settings.pathTrailer1;
+  $("#setPathDolly").checked = settings.pathDolly;
+  for (const k of ["wheelsLast", "wheelsTruck", "wheelsTrailer1", "wheelsDolly"]) $("#set" + k[0].toUpperCase() + k.slice(1)).checked = settings[k];
   const notes = {
     controller: "Bluetooth or USB gamepad. Left stick steers, RT gas, LT brake, RB/LB gear selector, X parking brake, Y camera.",
     wheel: "Drag the steering wheel. Double tap it to centre.",
@@ -224,7 +230,7 @@ $$("#setScheme button").forEach((b) => b.addEventListener("click", () => { setti
 $$("#setCamera button").forEach((b) => b.addEventListener("click", () => { settings.camera = b.dataset.val; saveSettings(); syncSettingsUI(); }));
 $$("#setReturn button").forEach((b) => b.addEventListener("click", () => { settings.wheelReturn = b.dataset.val; saveSettings(); syncSettingsUI(); }));
 $("#setTurns").addEventListener("input", (e) => { settings.turns = Number(e.target.value); saveSettings(); syncSettingsUI(); });
-for (const [id, key] of [["#setMirrors", "mirrors"], ["#setAssist", "assist"], ["#setSound", "sound"], ["#setHaptics", "haptics"], ["#setGuide", "steerGuide"]]) {
+for (const [id, key] of [["#setMirrors", "mirrors"], ["#setAssist", "assist"], ["#setSound", "sound"], ["#setHaptics", "haptics"], ["#setGuide", "steerGuide"], ["#setPathTruck", "pathTruck"], ["#setPathTrailer1", "pathTrailer1"], ["#setPathDolly", "pathDolly"], ["#setWheelsLast", "wheelsLast"], ["#setWheelsTruck", "wheelsTruck"], ["#setWheelsTrailer1", "wheelsTrailer1"], ["#setWheelsDolly", "wheelsDolly"]]) {
   $(id).addEventListener("change", (e) => { settings[key] = e.target.checked; saveSettings(); });
 }
 $("#resetProgress").addEventListener("click", () => {
@@ -322,6 +328,30 @@ function setPaused(p) {
   $("#pause").classList.toggle("hidden", !p);
 }
 $("#pauseBtn").addEventListener("click", () => setPaused(true));
+
+// Settings opened from the pause menu: shown on top of the paused game.
+let settingsOverGame = false;
+$("#pauseSettingsBtn").addEventListener("click", () => {
+  settingsOverGame = true;
+  syncSettingsUI();
+  $("#pause").classList.add("hidden");
+  $("#settings").classList.remove("hidden");
+  $("#settings").classList.add("over-game");
+});
+function closeGameSettings() {
+  settingsOverGame = false;
+  $("#settings").classList.add("hidden");
+  $("#settings").classList.remove("over-game");
+  if (game) {
+    // apply the changed settings to the running game
+    input.turns = settings.turns;
+    input.wheelReturn = settings.wheelReturn;
+    input.setScheme(settings.scheme);
+    game.mirrors = settings.mirrors;
+    cam.mode = settings.camera;
+  }
+  $("#pause").classList.remove("hidden");
+}
 $("#resumeBtn").addEventListener("click", () => setPaused(false));
 $("#restartBtn").addEventListener("click", () => startGame(game.combo.id, game.spec));
 $("#demoBtn").addEventListener("click", () => {
@@ -818,8 +848,19 @@ function frameBody(now) {
       const chunks = freeRoamChunks();
       scene.freeRoam = { chunks, cones: chunks.flatMap((c) => c.cones) };
     }
-    if (settings.assist && game.drive.selector !== "N") {
-      scene.prediction = game.rig.predictRear(game.drive.selector === "R" ? -1 : 1, game.drive.selector === "R" ? 22 : 12);
+    {
+      const wOn = { last: settings.wheelsLast, truck: settings.wheelsTruck, trailer1: settings.wheelsTrailer1, dolly: settings.wheelsDolly };
+      scene.wheelColors = game.rig.roles().map((r) => (wOn[r] ? PATH_COLORS[r] : null));
+    }
+    if (game.drive.selector !== "N") {
+      const on = { last: settings.assist, truck: settings.pathTruck, trailer1: settings.pathTrailer1, dolly: settings.pathDolly };
+      const roles = game.rig.roles();
+      const which = roles.map((r, i) => (on[r] ? i : -1)).filter((i) => i >= 0);
+      if (which.length) {
+        const rev = game.drive.selector === "R";
+        scene.prediction = game.rig.predictUnits(rev ? -1 : 1, rev ? 22 : 12, 0.5, which)
+          .map((p) => ({ ...p, role: roles[p.unit] }));
+      }
     }
     const T = cameraTransform(cam, w, h).map((v) => v * dpr);
     if (game.shake > 0) {

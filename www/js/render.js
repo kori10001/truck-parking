@@ -320,6 +320,20 @@ export function drawRig(ctx, rig, opts = {}) {
       }
     }
   }
+  // highlighted axles (colour per unit, matching its path line), drawn on top of the bodies
+  if (opts.wheelColors) {
+    for (const w of wheels) {
+      const col = opts.wheelColors[w.unit];
+      if (!col || w.steer) continue;
+      withLocal(ctx, w.x, w.y, w.th, () => {
+        ctx.fillStyle = `rgb(${col})`;
+        ctx.fillRect(-0.55, -0.19, 1.1, 0.38);
+        ctx.strokeStyle = "#1a1a1a";
+        ctx.lineWidth = 0.07;
+        ctx.strokeRect(-0.55, -0.19, 1.1, 0.38);
+      });
+    }
+  }
   // steered front wheels on top so you can see the steering angle
   if (opts.steerGuide) drawSteerGuide(ctx, rig, opts.dir || 0);
   for (const w of wheels.slice(0, 2)) {
@@ -464,14 +478,26 @@ function drawTrailer(ctx, b, s, alpha, lights = {}) {
   ctx.globalAlpha = 1;
 }
 
+export const PATH_COLORS = {
+  last: "93, 200, 255",     // blue
+  truck: "120, 235, 120",   // green
+  trailer1: "255, 160, 60", // orange
+  dolly: "240, 110, 230",   // pink
+};
+
+// pred: a single {left, right} (old style, blue) or an array of {left, right, role}.
 function drawPrediction(ctx, pred) {
+  const list = Array.isArray(pred) ? pred : [{ ...pred, role: "last" }];
   ctx.lineWidth = 0.12;
   ctx.setLineDash([0.6, 0.5]);
-  for (const [line, col] of [[pred.left, "rgba(93, 200, 255, 0.85)"], [pred.right, "rgba(93, 200, 255, 0.85)"]]) {
-    ctx.strokeStyle = col;
-    ctx.beginPath();
-    line.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-    ctx.stroke();
+  // Draw front units first so the rear trailer's line ends up on top.
+  for (const p of list) {
+    ctx.strokeStyle = `rgba(${PATH_COLORS[p.role] || PATH_COLORS.last}, 0.85)`;
+    for (const line of [p.left, p.right]) {
+      ctx.beginPath();
+      line.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+      ctx.stroke();
+    }
   }
   ctx.setLineDash([]);
 }
@@ -513,7 +539,7 @@ export function drawScene(ctx, T, w, h, scene) {
   }
   if (scene.prediction) drawPrediction(ctx, scene.prediction);
   if (scene.ghost) drawGhost(ctx, scene.ghost);
-  drawRig(ctx, scene.rig, { ...(scene.lights || {}), steerGuide: scene.steerGuide && !lite, dir: scene.dir });
+  drawRig(ctx, scene.rig, { ...(scene.lights || {}), steerGuide: scene.steerGuide && !lite, dir: scene.dir, wheelColors: lite ? null : scene.wheelColors });
   if (scene.particles && !lite) drawParticles(ctx, scene.particles);
   if (scene.level?.night) drawNight(ctx, T, scene);
   ctx.setTransform(1, 0, 0, 1, 0, 0);

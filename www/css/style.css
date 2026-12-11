@@ -74,6 +74,12 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .toggles label { display: flex; gap: 8px; align-items: center; background: var(--panel2); padding: 10px; border-radius: 10px; }
 .toggles input { width: 20px; height: 20px; accent-color: var(--accent); }
+.path-grid { display: grid; grid-template-columns: 1fr auto auto; gap: 8px 16px; align-items: center; background: var(--panel2); padding: 10px 12px; border-radius: 10px; }
+.path-grid input { width: 20px; height: 20px; accent-color: var(--accent); justify-self: center; }
+.path-head { font-size: 12px; opacity: 0.7; text-align: center; }
+.path-name { display: flex; gap: 8px; align-items: center; }
+#settings.over-game { z-index: 50; background: rgba(20, 22, 26, 0.97); }
+.swatch { width: 16px; height: 4px; border-radius: 2px; flex: none; }
 .danger { background: #4a2020; border-color: #7a3030; align-self: flex-start; }
 
 /* ---------- HUD ---------- */
