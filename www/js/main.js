@@ -746,7 +746,18 @@ const ctx = canvas.getContext("2d");
 let last = performance.now();
 
 function frame(now) {
-  const dtReal = Math.min((now - last) / 1000, 0.05);
+  // keep the loop alive even if one frame throws, so the game can't freeze
+  requestAnimationFrame(frame);
+  try {
+    frameBody(now);
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+function frameBody(now) {
+  // the first frame's timestamp can be slightly before the script started: never go negative
+  const dtReal = Math.max(0, Math.min((now - last) / 1000, 0.05));
   last = now;
   const dpr = window.devicePixelRatio || 1;
   const w = innerWidth, h = innerHeight;
@@ -823,7 +834,6 @@ function frame(now) {
     sound.update(false, 600, 0, false);
     drawMenuBackground(dtReal, w, h, dpr);
   }
-  requestAnimationFrame(frame);
 }
 
 // Attract mode behind the menus: a semi reversing into an alley dock along the solver's path
