@@ -20,6 +20,8 @@ export class Input {
     this.wheelReturn = "moving"; // "off" | "moving" | "always": does the wheel recentre by itself?
     this.wheelHeld = false;      // a finger is on the on-screen wheel
     this.wheelDeg = 0;
+    this.ctl = { left: false, right: false, padSteer: null, keyTurn: false, held: false };
+    this.pedalCtl = { gas: { analog: true, target: 0 }, brake: { analog: true, target: 0 } };
     this.steer = 0;
     this.throttle = 0;
     this.brake = 0;
@@ -159,6 +161,44 @@ export class Input {
     return null;
   }
 
+  // How the steering wheel angle moves during dt with the given controls held, at the given
+  // speed (m/s, signed). Pure: the game uses it every frame, and the path prediction uses it to
+  // simulate the wheel ahead (self-centring, arrows still held...), so the lines match reality.
+  advanceWheel(wheelDeg, dt, speed, ctl) {
+    const max = this.maxWheelDeg;
+    const { left, right, padSteer, keyTurn, held } = ctl;
+    if (padSteer !== null && (this.scheme === "controller" || padSteer !== 0)) {
+      wheelDeg = padSteer * max;
+    } else if (this.scheme === "arrows") {
+      // like a keyboard in a car game: steer while held, self-centre when released
+      const rate = max * 1.1; // deg/s
+      if (left && !right) wheelDeg = Math.min(max, wheelDeg + rate * dt);
+      else if (right && !left) wheelDeg = Math.max(-max, wheelDeg - rate * dt);
+      else {
+        const back = max * 1.6 * dt;
+        wheelDeg = Math.abs(wheelDeg) <= back ? 0 : wheelDeg - Math.sign(wheelDeg) * back;
+      }
+    } else if (this.scheme === "arrowsWheel" || keyTurn) {
+      // arrows turn the wheel
+      const rate = 360; // deg/s, like turning a real wheel hand over hand
+      if (left && !right) wheelDeg = Math.min(max, wheelDeg + rate * dt);
+      if (right && !left) wheelDeg = Math.max(-max, wheelDeg - rate * dt);
+    }
+
+    // Self-centring (setting) for the on-screen wheel, when nobody is turning it.
+    // "moving" works like a real truck's caster: the faster you go, the quicker it comes back
+    // (a bit weaker in reverse). "always" returns at a steady pace even when standing still.
+    const touching = held || left || right;
+    const wheelScheme = this.scheme === "wheel" || this.scheme === "arrowsWheel";
+    if (wheelScheme && !touching && (padSteer === null || padSteer === 0) && this.wheelReturn !== "off") {
+      const v = Math.abs(speed);
+      const rate = this.wheelReturn === "always" ? 300 : Math.min(540, v * (speed >= 0 ? 160 : 100));
+      const back = rate * dt;
+      wheelDeg = Math.abs(wheelDeg) <= back ? 0 : wheelDeg - Math.sign(wheelDeg) * back;
+    }
+    return Math.max(-max, Math.min(max, wheelDeg));
+  }
+
   // Called every frame with the real frame time and the truck's speed (m/s, signed)
   update(dt, speed = 0) {
     const k = this.keys;
@@ -199,46 +239,25 @@ export class Input {
     }
 
     // ---- steering per scheme ----
-    const max = this.maxWheelDeg;
-    if (padSteer !== null && (this.scheme === "controller" || padSteer !== 0)) {
-      this.wheelDeg = padSteer * max;
-    } else if (this.scheme === "arrows") {
-      // like a keyboard in a car game: steer while held, self-centre when released
-      const rate = max * 1.1; // deg/s
-      if (left && !right) this.wheelDeg = Math.min(max, this.wheelDeg + rate * dt);
-      else if (right && !left) this.wheelDeg = Math.max(-max, this.wheelDeg - rate * dt);
-      else {
-        const back = max * 1.6 * dt;
-        this.wheelDeg = Math.abs(this.wheelDeg) <= back ? 0 : this.wheelDeg - Math.sign(this.wheelDeg) * back;
-      }
-    } else if (this.scheme === "arrowsWheel" || kLeft || kRight) {
-      // arrows turn the wheel
-      const rate = 360; // deg/s, like turning a real wheel hand over hand
-      if (left && !right) this.wheelDeg = Math.min(max, this.wheelDeg + rate * dt);
-      if (right && !left) this.wheelDeg = Math.max(-max, this.wheelDeg - rate * dt);
-    }
+    this.ctl = { left, right, padSteer, keyTurn: kLeft || kRight, held: this.wheelHeld };
+    this.wheelDeg = this.advanceWheel(this.wheelDeg, dt, speed, this.ctl);
+    this.steer = this.wheelDeg / this.maxWheelDeg;
 
-    // Self-centring (setting) for the on-screen wheel, when nobody is turning it.
-    // "moving" works like a real truck's caster: the faster you go, the quicker it comes back
-    // (a bit weaker in reverse). "always" returns at a steady pace even when standing still.
-    const touching = this.wheelHeld || left || right;
-    const wheelScheme = this.scheme === "wheel" || this.scheme === "arrowsWheel";
-    if (wheelScheme && !touching && (padSteer === null || padSteer === 0) && this.wheelReturn !== "off") {
-      const v = Math.abs(speed);
-      const rate = this.wheelReturn === "always" ? 300 : Math.min(540, v * (speed >= 0 ? 160 : 100));
-      const back = rate * dt;
-      this.wheelDeg = Math.abs(this.wheelDeg) <= back ? 0 : this.wheelDeg - Math.sign(this.wheelDeg) * back;
-    }
-    this.wheelDeg = Math.max(-max, Math.min(max, this.wheelDeg));
-    this.steer = this.wheelDeg / max;
+    this.pedalCtl = {
+      gas: (this.pedal.gas > 0 || (pad && btnAnalog(pad, 7))) ? { analog: true, target: Math.max(this.pedal.gas, gas) } : { analog: false, target: gas },
+      brake: (this.pedal.brake > 0 || (pad && btnAnalog(pad, 6))) ? { analog: true, target: Math.max(this.pedal.brake, brk) } : { analog: false, target: brk },
+    };
+    [this.throttle, this.brake] = this.advancePedals(this.throttle, this.brake, dt, this.pedalCtl);
+  }
 
-    // keyboard keys are on/off, so they ramp like a foot; touch pedals and triggers are analog
+  // Pure pedal response (also used by the path prediction):
+  // keyboard keys are on/off, so they ramp like a foot; touch pedals and triggers are analog
+  advancePedals(throttle, brake, dt, ctl) {
     const rampUp = (cur, target, up, down) => (target > cur ? Math.min(target, cur + up * dt) : Math.max(target, cur - down * dt));
     const smooth = (cur, target) => cur + (target - cur) * Math.min(1, dt * 12);
-    if (this.pedal.gas > 0 || (pad && btnAnalog(pad, 7))) this.throttle = smooth(this.throttle, Math.max(this.pedal.gas, gas));
-    else this.throttle = rampUp(this.throttle, gas, 1.0, 5);
-    if (this.pedal.brake > 0 || (pad && btnAnalog(pad, 6))) this.brake = smooth(this.brake, Math.max(this.pedal.brake, brk));
-    else this.brake = rampUp(this.brake, brk, 3, 6);
+    throttle = ctl.gas.analog ? smooth(throttle, ctl.gas.target) : rampUp(throttle, ctl.gas.target, 1.0, 5);
+    brake = ctl.brake.analog ? smooth(brake, ctl.brake.target) : rampUp(brake, ctl.brake.target, 3, 6);
+    return [throttle, brake];
   }
 }
 

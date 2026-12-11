@@ -144,3 +144,31 @@ test("the reverse path ends parked inside the bay", async () => {
   r.units = path.poses.at(-1).map((u) => ({ ...u }));
   assert.ok(r.bodies().every((b) => corners(b).every((q) => pointInBox(q, L.bay, 0.05))));
 });
+
+test("path prediction matches driving in small game-like steps (every unit, < 1 cm)", () => {
+  for (const c of COMBOS) {
+    for (const [steer, dirn] of [[0.15, -1], [-0.3, -1], [0.4, 1]]) {
+      const r = new Rig(c);
+      r.placeStraight(0, 0, 0);
+      r.steer = steer;
+      const pred = r.predictUnits(dirn, 10, 0.25);
+      // drive it for real: 0.7 m/s, 240 physics steps per second, like the game
+      const d = r.clone();
+      const segDist = (x, y, line) => Math.min(...line.slice(1).map((b, i) => {
+        const a = line[i], vx = b.x - a.x, vy = b.y - a.y;
+        const u = Math.max(0, Math.min(1, ((x - a.x) * vx + (y - a.y) * vy) / (vx * vx + vy * vy || 1e-12)));
+        return Math.hypot(x - a.x - u * vx, y - a.y - u * vy);
+      }));
+      let worst = 0;
+      for (let t = 0; t < 10 / 0.7 && !d.jackknifed(); t += 1 / 240) {
+        d.step(dirn * 0.7, 1 / 240);
+        d.bodies().forEach((b, i) => {
+          const cx = b.cx - Math.cos(b.th) * b.hl, cy = b.cy - Math.sin(b.th) * b.hl;
+          const nx = -Math.sin(b.th) * b.hw, ny = Math.cos(b.th) * b.hw;
+          worst = Math.max(worst, segDist(cx + nx, cy + ny, pred[i].left), segDist(cx - nx, cy - ny, pred[i].right));
+        });
+      }
+      assert.ok(worst < 0.01, `${c.id} steer ${steer} dir ${dirn}: off by ${(worst * 100).toFixed(1)} cm`);
+    }
+  }
+});

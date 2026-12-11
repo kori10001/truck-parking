@@ -514,6 +514,45 @@ const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padSt
 // ---------- simulation ----------
 const STEER_RATE = 32 / DEG; // road-wheel angle change, rad/s (power steering)
 
+// For the path lines: runs the controls, gearbox and steering ahead exactly the way the game
+// will (same functions, same order, same time step), assuming you keep your hands and feet as
+// they are now. When standing still with no gas yet, it assumes a gentle pull-away; while
+// braking or coasting, it assumes you keep the current speed (so the line keeps its length).
+function steerSimulator(rev) {
+  const real = game.drive;
+  const drv = Object.assign(Object.create(Object.getPrototypeOf(real)), real);
+  drv.parkingBrake = false;
+  const ctl = { ...input.ctl };
+  let pedalCtl = input.pedalCtl, throttle = input.throttle, brake = input.brake;
+  let constV = null;
+  const gasOn = pedalCtl.gas.target > 0.02 && pedalCtl.brake.target < 0.02;
+  if (!gasOn) {
+    if (Math.abs(real.v) > 0.3) constV = real.v;
+    else { pedalCtl = { gas: { analog: true, target: 0.4 }, brake: { analog: true, target: 0 } }; brake = 0; }
+  }
+  let wheel = input.wheelDeg, t = 0, stopped = 0, sub = 0, wheelBefore = wheel, steady = false;
+  const FRAME = 1 / 60, SUB = 4, dt = FRAME / SUB; // exactly like frame(): controls once, physics 4x
+  return (r) => {
+    // Once the wheel has stopped moving and the tyres have caught up, nothing changes any more
+    // but the position: the path is then pure geometry, so jump ahead 5 cm at a time.
+    if (steady) return { v: Math.sign(drv.v || (rev ? -1 : 1)), dt: 0.05 };
+    if (sub === 0) {
+      wheelBefore = wheel;
+      wheel = input.advanceWheel(wheel, FRAME, drv.v, ctl);
+      [throttle, brake] = input.advancePedals(throttle, brake, FRAME, pedalCtl);
+    }
+    sub = (sub + 1) % SUB;
+    t += dt;
+    const target = (wheel / input.maxWheelDeg) * r.maxSteer;
+    r.steer += Math.max(-STEER_RATE * dt, Math.min(STEER_RATE * dt, target - r.steer));
+    const v = constV !== null ? constV : drv.update(dt, throttle, brake);
+    if (Math.abs(v) < 0.01) { if (++stopped > 240 * 3) return null; } else stopped = 0;
+    if (t > 180) return null;
+    if (wheel === wheelBefore && Math.abs(r.steer - target) < 1e-9 && Math.abs(v) > 0.05) steady = true;
+    return { v, dt };
+  };
+}
+
 function physics(dt) {
   const g = game, rig = g.rig, drv = g.drive;
   // steering actuator follows the wheel with a rate limit
@@ -772,7 +811,7 @@ function mirrorRects(w, h) {
 }
 
 window.__mirrorRects = mirrorRects; // used by the layout tests
-window.__test = { get game() { return game; }, input, Rig }; // used by the browser tests
+window.__test = { get game() { return game; }, input, Rig, physics: (dt) => physics(dt), steerSimulator: (rev) => steerSimulator(rev) }; // used by the browser tests
 
 // ---------- main loop ----------
 const canvas = $("#view");
@@ -857,9 +896,22 @@ function frameBody(now) {
       const roles = game.rig.roles();
       const which = roles.map((r, i) => (on[r] ? i : -1)).filter((i) => i >= 0);
       if (which.length) {
+        // Recompute right away when any control changes; when only the truck moves on (same
+        // controls), the old line is still the same curve, so refreshing every 4th frame is plenty.
+        // Standing still with nothing changing costs nothing.
         const rev = game.drive.selector === "R";
-        scene.prediction = game.rig.predictUnits(rev ? -1 : 1, rev ? 22 : 12, 0.5, which)
-          .map((p) => ({ ...p, role: roles[p.unit] }));
+        const ctlKey = JSON.stringify([input.wheelDeg, game.rig.steer, input.ctl, input.pedalCtl, input.scheme,
+          input.wheelReturn, game.drive.selector, which]);
+        const u0 = game.rig.units[0], moveKey = `${u0.x},${u0.y},${u0.th}`;
+        const c = game.predCache;
+        if (!c || c.ctlKey !== ctlKey || (c.moveKey !== moveKey && ++c.age >= 4)) {
+          game.predCache = {
+            ctlKey, moveKey, age: 0,
+            pred: game.rig.predictUnits(rev ? -1 : 1, rev ? 22 : 12, 0.25, which, steerSimulator(rev))
+              .map((p) => ({ ...p, role: roles[p.unit] })),
+          };
+        }
+        scene.prediction = game.predCache.pred;
       }
     }
     const T = cameraTransform(cam, w, h).map((v) => v * dpr);

@@ -13,3 +13,10 @@ python3 tests/browser/bot_drive.py    # a bot actually reverses trucks into bays
 
 The scripts expect Chrome at `/usr/bin/google-chrome`; change `executable_path` (or remove
 it to use Playwright's own Chromium).
+
+## path_accuracy.py
+Drives the real game physics (same per-frame code, 60 fps) through 17 scenarios per vehicle
+(holding the wheel, self-centring in each mode, arrows held/released, tyres still catching up,
+light/full pedal, already moving...) and measures how far each unit's real rear corners end up
+from the predicted path lines. `python3 tests/browser/path_accuracy.py [combo ids]`.
+Last run: worst 1.8 cm over all 5 vehicles.

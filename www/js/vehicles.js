@@ -151,27 +151,36 @@ export class Rig {
   }
 
   // Move the rig. v = signed speed of the first unit's rear axle (m/s).
+  // The truck follows the bicycle model; each trailer's axle is pulled after its hitch point
+  // (no sideways slip). Sub-steps of at most 1 cm keep the trailers accurate. Headings of the
+  // trailers are carried as cos/sin inside the loop (no trig per sub-step) for speed: the path
+  // prediction runs this a few thousand times per frame.
   step(v, dt) {
-    const n = Math.max(1, Math.ceil((Math.abs(v) * dt) / 0.05)); // <= 5 cm per sub-step
+    const n = Math.max(1, Math.ceil((Math.abs(v) * dt) / 0.01)); // <= 1 cm per sub-step
     const h = dt / n;
+    const U = this.units, S = this.specs, N = U.length;
+    const c = new Array(N), sn = new Array(N);
+    for (let i = 0; i < N; i++) { c[i] = Math.cos(U[i].th); sn[i] = Math.sin(U[i].th); }
+    const u = U[0], k0 = (v / S[0].wheelbase) * Math.tan(this.steer) * h;
     for (let k = 0; k < n; k++) {
-      const u = this.units[0], s = this.specs[0];
-      const dth = (v / s.wheelbase) * Math.tan(this.steer) * h;
-      const mid = u.th + dth / 2;
+      const mid = u.th + k0 / 2;
       u.x += v * Math.cos(mid) * h;
       u.y += v * Math.sin(mid) * h;
-      u.th = wrapAngle(u.th + dth);
-      for (let i = 1; i < this.units.length; i++) {
-        const p = this.hitchPoint(i - 1);
-        const a = this.units[i];
-        const dx = p.x - a.x, dy = p.y - a.y;
+      u.th = wrapAngle(u.th + k0);
+      c[0] = Math.cos(u.th); sn[0] = Math.sin(u.th);
+      for (let i = 1; i < N; i++) {
+        const p = U[i - 1], hb = S[i - 1].hitchBack;
+        const px = p.x - c[i - 1] * hb, py = p.y - sn[i - 1] * hb;
+        const a = U[i];
+        const dx = px - a.x, dy = py - a.y;
         const len = Math.hypot(dx, dy) || 1e-9;
-        const L = this.specs[i].kingpinToAxle;
-        a.x = p.x - (dx / len) * L;
-        a.y = p.y - (dy / len) * L;
-        a.th = Math.atan2(dy, dx);
+        const L = S[i].kingpinToAxle;
+        c[i] = dx / len; sn[i] = dy / len;
+        a.x = px - c[i] * L;
+        a.y = py - sn[i] * L;
       }
     }
+    for (let i = 1; i < N; i++) U[i].th = Math.atan2(sn[i], c[i]);
   }
 
   // Articulation angles between consecutive units (rad, + = trailer swung left)
@@ -244,11 +253,15 @@ export class Rig {
   }
 
   // Predicted rear-corner paths of the chosen units (indices), in one simulation run.
-  predictUnits(direction, distance = 25, step = 0.5, which = null) {
+  // sim(rig), if given, advances everything else by one small time step (steering wheel,
+  // power steering, pedals, gearbox) exactly like the game does, and returns {v, dt} for the
+  // move, or null when the truck would stop. Without it, the current steering is held.
+  // Points are recorded about every `step` metres.
+  predictUnits(direction, distance = 25, step = 0.5, which = null, sim = null) {
     const idx = which || this.units.map((_, i) => i);
     const r = this.clone();
     const out = idx.map((i) => ({ unit: i, left: [], right: [] }));
-    for (let s = 0; s <= distance; s += step) {
+    const record = () => {
       const bodies = r.bodies();
       idx.forEach((i, k) => {
         const b = bodies[i];
@@ -257,9 +270,25 @@ export class Rig {
         out[k].left.push({ x: rx + n.x * b.hw, y: ry + n.y * b.hw });
         out[k].right.push({ x: rx - n.x * b.hw, y: ry - n.y * b.hw });
       });
-      r.step(direction * step, 1);
-      if (r.jackknifed()) break;
+    };
+    record();
+    let travelled = 0, nextRecord = step, nextCheck = 0.05;
+    for (let guard = 0; guard < 20000 && travelled < distance; guard++) {
+      let v = direction, dt = 0.05; // default: 5 cm steps with the steering held
+      if (sim) {
+        const m = sim(r);
+        if (!m) break;
+        ({ v, dt } = m);
+      }
+      r.step(v, dt);
+      travelled += Math.abs(v * dt);
+      if (travelled >= nextCheck) {
+        nextCheck = travelled + 0.05;
+        if (r.jackknifed()) { record(); return out; }
+      }
+      if (travelled >= nextRecord) { record(); nextRecord += step; }
     }
+    record();
     return out;
   }
 }
