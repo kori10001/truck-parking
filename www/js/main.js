@@ -14,7 +14,7 @@ const DEG = 180 / Math.PI;
 // ---------- persistence ----------
 const SETTINGS_KEY = "truck-parking-settings-v1";
 const PROGRESS_KEY = "truck-parking-progress-v1";
-const DEFAULT_SETTINGS = { scheme: "wheel", turns: 3, wheelReturn: "moving", camera: "top", mirrors: true, assist: true, sound: true, haptics: true };
+const DEFAULT_SETTINGS = { scheme: "wheel", turns: 3, wheelReturn: "moving", steerGuide: true, camera: "top", mirrors: true, assist: true, sound: true, haptics: true };
 const loadJSON = (k, d) => { try { return { ...d, ...JSON.parse(localStorage.getItem(k) || "{}") }; } catch { return { ...d }; } };
 const saveJSON = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } };
 let settings = loadJSON(SETTINGS_KEY, DEFAULT_SETTINGS);
@@ -211,6 +211,7 @@ function syncSettingsUI() {
   $("#setAssist").checked = settings.assist;
   $("#setSound").checked = settings.sound;
   $("#setHaptics").checked = settings.haptics;
+  $("#setGuide").checked = settings.steerGuide;
   const notes = {
     controller: "Bluetooth or USB gamepad. Left stick steers, RT gas, LT brake, RB/LB gear selector, X parking brake, Y camera.",
     wheel: "Drag the steering wheel. Double tap it to centre.",
@@ -223,7 +224,7 @@ $$("#setScheme button").forEach((b) => b.addEventListener("click", () => { setti
 $$("#setCamera button").forEach((b) => b.addEventListener("click", () => { settings.camera = b.dataset.val; saveSettings(); syncSettingsUI(); }));
 $$("#setReturn button").forEach((b) => b.addEventListener("click", () => { settings.wheelReturn = b.dataset.val; saveSettings(); syncSettingsUI(); }));
 $("#setTurns").addEventListener("input", (e) => { settings.turns = Number(e.target.value); saveSettings(); syncSettingsUI(); });
-for (const [id, key] of [["#setMirrors", "mirrors"], ["#setAssist", "assist"], ["#setSound", "sound"], ["#setHaptics", "haptics"]]) {
+for (const [id, key] of [["#setMirrors", "mirrors"], ["#setAssist", "assist"], ["#setSound", "sound"], ["#setHaptics", "haptics"], ["#setGuide", "steerGuide"]]) {
   $(id).addEventListener("change", (e) => { settings[key] = e.target.checked; saveSettings(); });
 }
 $("#resetProgress").addEventListener("click", () => {
@@ -809,6 +810,8 @@ function frameBody(now) {
       prediction: null,
       particles: game.particles,
       ghost: game.ghost ? game.ghost.rig : null,
+      steerGuide: settings.steerGuide,
+      dir: game.drive.selector === "R" ? -1 : game.drive.selector === "D" ? 1 : 0,
       lights: { braking: input.brake > 0.05, reversing: game.drive.selector === "R" },
     };
     if (!game.level) {

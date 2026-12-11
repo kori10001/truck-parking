@@ -321,10 +321,69 @@ export function drawRig(ctx, rig, opts = {}) {
     }
   }
   // steered front wheels on top so you can see the steering angle
-  ctx.fillStyle = "#151515";
+  if (opts.steerGuide) drawSteerGuide(ctx, rig, opts.dir || 0);
   for (const w of wheels.slice(0, 2)) {
-    withLocal(ctx, w.x, w.y, w.th, () => ctx.fillRect(-0.5, -0.17, 1.0, 0.34));
+    withLocal(ctx, w.x, w.y, w.th, () => {
+      if (opts.steerGuide) {
+        // highlighted: bright tyre with a dark outline, slightly bigger so it reads at any zoom
+        ctx.fillStyle = "#ffd23f";
+        ctx.fillRect(-0.6, -0.21, 1.2, 0.42);
+        ctx.strokeStyle = "#1a1a1a";
+        ctx.lineWidth = 0.08;
+        ctx.strokeRect(-0.6, -0.21, 1.2, 0.42);
+      } else {
+        ctx.fillStyle = "#151515";
+        ctx.fillRect(-0.5, -0.17, 1.0, 0.34);
+      }
+    });
   }
+}
+
+// Steering guide. Driving forward (or in N): a curved arrow showing where the cab will go.
+// Reversing: a straight arrow at the front bumper pointing exactly where the front wheels
+// point (the trailer's path is shown by the blue prediction lines).
+function drawSteerGuide(ctx, rig, dir) {
+  const s0 = rig.specs[0], u = rig.units[0];
+  const bumper = s0.wheelbase + s0.frontOverhang + 0.3;
+  let pts;
+  if (dir < 0) {
+    const th = u.th + rig.steer;
+    const sx = u.x + Math.cos(u.th) * bumper, sy = u.y + Math.sin(u.th) * bumper;
+    pts = [];
+    for (let i = 0; i <= 8; i++) pts.push({ x: sx + Math.cos(th) * i * 0.45, y: sy + Math.sin(th) * i * 0.45 });
+  } else {
+    const r = rig.clone();
+    pts = [];
+    for (let i = 0; i <= 14; i++) {
+      const v = r.units[0];
+      pts.push({ x: v.x + Math.cos(v.th) * bumper, y: v.y + Math.sin(v.th) * bumper });
+      r.step(0.45, 1);
+    }
+  }
+  ctx.save();
+  ctx.globalAlpha = dir === 0 ? 0.35 : 0.95;
+  // dark outline under the yellow so it shows on light trailers and at night
+  for (const [col, w] of [["rgba(0,0,0,0.55)", 0.55], ["#ffd23f", 0.32]]) {
+    ctx.strokeStyle = col;
+    ctx.lineWidth = w;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    ctx.stroke();
+  }
+  const a = pts[pts.length - 1], b = pts[pts.length - 3];
+  const ang = Math.atan2(a.y - b.y, a.x - b.x);
+  ctx.fillStyle = "#ffd23f";
+  ctx.strokeStyle = "rgba(0,0,0,0.55)";
+  ctx.lineWidth = 0.12;
+  ctx.beginPath();
+  ctx.moveTo(a.x + Math.cos(ang) * 1.0, a.y + Math.sin(ang) * 1.0);
+  ctx.lineTo(a.x + Math.cos(ang + 2.5) * 1.0, a.y + Math.sin(ang + 2.5) * 1.0);
+  ctx.lineTo(a.x + Math.cos(ang - 2.5) * 1.0, a.y + Math.sin(ang - 2.5) * 1.0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawTruck(ctx, rig, i, b, s) {
@@ -454,7 +513,7 @@ export function drawScene(ctx, T, w, h, scene) {
   }
   if (scene.prediction) drawPrediction(ctx, scene.prediction);
   if (scene.ghost) drawGhost(ctx, scene.ghost);
-  drawRig(ctx, scene.rig, scene.lights || {});
+  drawRig(ctx, scene.rig, { ...(scene.lights || {}), steerGuide: scene.steerGuide && !lite, dir: scene.dir });
   if (scene.particles && !lite) drawParticles(ctx, scene.particles);
   if (scene.level?.night) drawNight(ctx, T, scene);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
