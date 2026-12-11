@@ -759,7 +759,7 @@ function frameBody(now) {
   // the first frame's timestamp can be slightly before the script started: never go negative
   const dtReal = Math.max(0, Math.min((now - last) / 1000, 0.05));
   last = now;
-  const dpr = window.devicePixelRatio || 1;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2); // 3x phones: 2x is plenty and much cheaper
   const w = innerWidth, h = innerHeight;
   if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
     canvas.width = Math.round(w * dpr);

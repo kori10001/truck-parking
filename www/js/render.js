@@ -168,7 +168,9 @@ function drawTrees(ctx, level, view) {
 
 // Soft shadow of a box (sun from the top-left)
 const SHADOW = { x: 0.35, y: -0.45 };
+let lite = false; // mirrors: skip shadows and decoration
 function shadowBox(ctx, b, alpha = 0.28) {
+  if (lite) return;
   poly(ctx, corners({ ...b, cx: b.cx + SHADOW.x, cy: b.cy + SHADOW.y }));
   ctx.fillStyle = `rgba(0,0,0,${alpha})`;
   ctx.fill();
@@ -421,13 +423,16 @@ export function drawScene(ctx, T, w, h, scene) {
   ctx.setTransform(...T);
   // visible world rectangle (rough, generous)
   const inv = invert(T);
-  const pts = [[0, 0], [w, 0], [0, h], [w, h]].map(([x, y]) => apply(inv, x, y));
+  const R = scene.nightRect;
+  const pts = (R ? [[R.x, R.y], [R.x + R.w, R.y], [R.x, R.y + R.h], [R.x + R.w, R.y + R.h]] : [[0, 0], [w, 0], [0, h], [w, h]])
+    .map(([x, y]) => apply(inv, x, y));
   const view = {
     minX: Math.min(...pts.map((p) => p.x)) - 2, maxX: Math.max(...pts.map((p) => p.x)) + 2,
     minY: Math.min(...pts.map((p) => p.y)) - 2, maxY: Math.max(...pts.map((p) => p.y)) + 2,
   };
+  lite = !!scene.lite;
   drawGround(ctx, view, scene.level);
-  if (scene.level?.bounds) drawTrees(ctx, scene.level, view);
+  if (scene.level?.bounds && !lite) drawTrees(ctx, scene.level, view);
 
   if (scene.level) {
     const L = scene.level;
@@ -450,7 +455,7 @@ export function drawScene(ctx, T, w, h, scene) {
   if (scene.prediction) drawPrediction(ctx, scene.prediction);
   if (scene.ghost) drawGhost(ctx, scene.ghost);
   drawRig(ctx, scene.rig, scene.lights || {});
-  if (scene.particles) drawParticles(ctx, scene.particles);
+  if (scene.particles && !lite) drawParticles(ctx, scene.particles);
   if (scene.level?.night) drawNight(ctx, T, scene);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
@@ -463,7 +468,7 @@ export function drawMirror(ctx, rig, side, rect, scene, dpr, rigLength) {
   const scale = (rect.h - 12) / (rigLength + 10);
   const T = mirrorTransform(rig, side, rect, scale).map((v) => v * dpr);
   const nightRect = { x: rect.x * dpr, y: rect.y * dpr, w: rect.w * dpr, h: rect.h * dpr };
-  drawScene(ctx, T, ctx.canvas.width, ctx.canvas.height, { ...scene, prediction: null, nightRect });
+  drawScene(ctx, T, ctx.canvas.width, ctx.canvas.height, { ...scene, prediction: null, nightRect, lite: true });
   ctx.restore();
   ctx.save();
   ctx.strokeStyle = "#111";
